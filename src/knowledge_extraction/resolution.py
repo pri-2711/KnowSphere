@@ -29,7 +29,9 @@ decision restores the automatic result on the next build.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
+import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -37,8 +39,10 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, Protocol
 
 from src.contracts.ids import scoped_id
 from src.contracts.interfaces import TextModel
-from src.contracts.vocabulary import DOMAIN_SUBJECTS, looks_like_abbreviation
+from src.contracts.vocabulary import DOMAIN_SUBJECTS, is_initialism, looks_like_abbreviation  # noqa: F401
 from src.knowledge_extraction.recovery import run_with_recovery
+
+logger = logging.getLogger("knowledge_map.kg")
 
 if TYPE_CHECKING:
     from src.knowledge_extraction.enrichment import Group
@@ -46,7 +50,6 @@ if TYPE_CHECKING:
 PROMPT_VERSION = "resolve-1"
 DECISIONS = ("same", "different", "unsure")
 MAX_MENTIONS = 3            # passages shown to the model for each side
-_CONNECTORS = frozenset({"and", "of", "the", "for", "in", "on", "to", "a", "an", "with", "by"})
 
 SYSTEM_PROMPT = """You decide whether two terms extracted from technical documents name the same thing.
 
@@ -86,19 +89,6 @@ def _shape_errors(data: Any) -> list[str]:
         if not isinstance(data.get(name), str):
             errors.append(f"'{name}' must be a string")
     return errors
-
-
-def is_initialism(short: str, long: str) -> bool:
-    """True when ``short`` is the initials of ``long`` (with or without connecting words)."""
-    if not looks_like_abbreviation(short):
-        return False
-    letters = re.sub(r"[^A-Za-z0-9]", "", short).upper()
-    words = re.findall(r"[A-Za-z0-9]+", long)
-    if len(letters) < 2 or len(words) < 2:
-        return False
-    every = "".join(word[0] for word in words).upper()
-    content = "".join(word[0] for word in words if word.lower() not in _CONNECTORS).upper()
-    return letters in (every, content)
 
 
 # ---------------------------------------------------------------- the model and its stored decisions
@@ -201,12 +191,17 @@ class ConceptResolver:
             return None
         self.stats["model_pairs"] += 1
         llm = self.llm
+        logger.info("resolution question %d/%d: is '%s' the same as '%s'?", self.stats["model_pairs"],
+                    self.max_new_pairs, first.name, second.name)
+        started = time.perf_counter()
         result = run_with_recovery(lambda messages: llm.complete(SYSTEM_PROMPT, messages, SCHEMA),
                                    message, self.max_retries, _shape_errors)
         self.stats["model_calls"] += len(result.attempts)
         if not result.ok or result.data is None:
             self.stats["failed"] += 1        # not stored: asked again on the next run
+            logger.warning("resolution question failed after %.0f s: %s", time.perf_counter() - started, result.error)
             return None
+        logger.info("  -> %s in %.0f s", result.data["decision"], time.perf_counter() - started)
         record = {"_id": record_id, "project_id": self.project_id, "keys": [first.key, second.key],
                   "names": [first.name, second.name], "decision": result.data["decision"],
                   "canonical_name": result.data["canonical_name"].strip(), "reason": result.data["reason"].strip(),
@@ -254,7 +249,9 @@ def resolve(groups: Mapping[str, Group], union: Any, resolver: ConceptResolver,
         if root_a == root_b:
             return None, None, root_a, root_b
         reason = hard_guard(groups[root_a], groups[root_b]) or (
-            "a reviewer kept these apart" if kept_apart(root_a, root_b) else None)
+            "a reviewer kept these apart" if kept_apart(root_a, root_b) else None) or (
+            "one name is part of the other (a broader or narrower term)"
+            if rule == "synonym" and part_of(members(root_a), members(root_b)) else None)
         if reason:
             log.append(_entry(rule, groups, root_a, root_b, "rejected", reason))
             return None, None, root_a, root_b
@@ -300,6 +297,41 @@ def resolve(groups: Mapping[str, Group], union: Any, resolver: ConceptResolver,
             log.append(_entry("synonym", groups, root_a, root_b,
                               "needs_review" if decision == "unsure" else "rejected", verdict["reason"], model=True))
     return log
+
+
+def part_of(a: Iterable[Group], b: Iterable[Group]) -> bool:
+    """True when a name of one cluster is made of a strict subset of the words of a name of the other, so joining
+    them would merge a part with a whole ("Urine" and "Fecal & Urine", "NASA-STD-3001" and its Technical Brief)."""
+    a, b = list(a), list(b)
+    if any(x.words < y.words or y.words < x.words for x in a for y in b if x.words and y.words):
+        return True
+    return any(_one_part(x.name, y.name) or _one_part(y.name, x.name) for x in a for y in b)
+
+
+def _shared_start(a: str, b: str) -> bool:
+    common = 0
+    while common < min(len(a), len(b)) and a[common] == b[common]:
+        common += 1
+    return common >= 3 and common * 2 >= min(len(a), len(b))
+
+
+_JOINERS = re.compile(r"\s*(?:&|\band\b|/|\bor\b|,)\s*", re.IGNORECASE)
+
+
+def _one_part(combined: str, other: str) -> bool:
+    """"Fecal & Urine" vs "Feces": the combined name joins several things and the other name matches only one of
+    them (every word shares a beginning of at least three letters, and half the shorter word, with a word of it)."""
+    parts = [p for p in _JOINERS.split(combined) if p.strip()]
+    if len(parts) < 2:
+        return False
+    words = re.findall(r"[a-z0-9]+", other.lower())
+    if not words:
+        return False
+    for part in parts:
+        own = re.findall(r"[a-z0-9]+", part.lower())
+        if all(any(_shared_start(w, o) for o in own) for w in words):
+            return True
+    return False
 
 
 def _entry(rule: str, groups: Mapping[str, Group], a: str, b: str, decision: str, reason: str,

@@ -238,3 +238,19 @@ def test_upserts_never_set_a_field_twice_which_real_mongodb_rejects() -> None:
     upsert_all(collection, [{"_id": "a", "value": 2, "created_at": datetime.now(timezone.utc)}])
     stored = collection.inner.find_one({"_id": "a"})
     assert stored["value"] == 2 and stored["created_at"].replace(tzinfo=timezone.utc) == first   # first time kept
+
+
+def test_a_lock_left_by_a_killed_process_is_taken_over() -> None:
+    import socket
+    database = mongomock.MongoClient()["dead"]
+    future = datetime.now(timezone.utc) + timedelta(hours=5)
+    database["project_locks"].insert_one({"_id": "p", "token": "t", "operation": "kg_cli", "acquired_at": future,
+                                          "expires_at": future, "owner": f"{socket.gethostname()}:999999"})
+    locks = ProjectLocks(database)
+    with locks.hold("p", "rebuild"):                     # pid 999999 does not run: not blocked for 5 hours
+        assert locks.current("p")["operation"] == "rebuild"
+    database["project_locks"].insert_one({"_id": "q", "token": "t", "operation": "elsewhere", "acquired_at": future,
+                                          "expires_at": future, "owner": "other-host:1"})
+    with pytest.raises(ProjectBusy):                     # another machine's lock is respected
+        with locks.hold("q", "rebuild"):
+            pass

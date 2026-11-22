@@ -172,3 +172,24 @@ def test_decisions_belong_to_one_project(store) -> None:
     ConceptResolver(Judge({}, {frozenset({FULL, "ECLSS"}): ("same", FULL)}), kg, "alpha").judge(a, b)
     assert ConceptResolver(None, kg, "alpha").judge(a, b)["decision"] == "same"
     assert ConceptResolver(None, kg, "beta").judge(a, b) is None                    # another project: not reused
+
+
+def test_a_part_and_its_whole_are_never_merged_even_when_the_model_says_same(store) -> None:
+    """Seen with qwen2.5:7b on the real ECLSS brief: 'same' for 'Fecal & Urine' vs 'Urine' and vs 'Feces'."""
+    pages = {("doc-1", 1): "Fecal and urine collection is handled by the waste system. Urine is pretreated first.",
+             ("doc-2", 1): "Urine processing recovers water. Fecal waste is stored in canisters on the station."}
+    answers = {
+        "Fecal and urine collection": {"concepts": [
+            concept("Fecal & Urine", "concept", "Crew waste.", "Fecal and urine collection"),
+            concept("Urine", "concept", "Liquid waste.", "Urine is pretreated first")], "relationships": []},
+        "Urine processing": {"concepts": [
+            concept("Urine processing", "process", "Recovers water.", "Urine processing recovers water")],
+            "relationships": []},
+    }
+    embedder = FakeEmbedder({"urine": "fecal & urine", "urine processing": "fecal & urine"})
+    judge, nodes = _run(store, pages, answers, {frozenset({"Fecal & Urine", "Urine"}): ("same", "Urine"),
+                                                frozenset({"Urine", "Urine processing"}): ("same", "Urine")},
+                        embedder)
+    assert {"Fecal & Urine", "Urine", "Urine processing"} <= set(nodes)               # all kept apart
+    for part_whole in ({"Fecal & Urine", "Urine"}, {"Urine", "Urine processing"}):
+        assert frozenset(part_whole) not in judge.questions                          # never even asked

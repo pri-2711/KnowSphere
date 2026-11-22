@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 try:
-    import fitz  # PyMuPDF
+    import pymupdf as fitz  # PyMuPDF (the `fitz` module name is deprecated)
 except ImportError:  # pragma: no cover - reported at runtime
     fitz = None
 

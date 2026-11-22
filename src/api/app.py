@@ -37,7 +37,7 @@ from src.retrieval.engine import KnowledgeService
 from src.textutil import collapse_whitespace
 
 try:
-    import fitz  # PyMuPDF
+    import pymupdf as fitz  # PyMuPDF (the `fitz` module name is deprecated)
 except ImportError:  # pragma: no cover
     fitz = None
 
@@ -80,6 +80,17 @@ class MergeBody(BaseModel):
 class OntologyBody(BaseModel):
     actor: str
     types: list[dict[str, Any]]
+
+
+class ExpandBody(BaseModel):
+    concepts: list[str]
+    source: str | None = None
+    hops: int = 1
+    document_id: str | None = None
+    type: str | None = None
+    status: str | None = None
+    visible: list[str] = []
+    limit: int = 40
 
 
 class ProposalBody(BaseModel):
@@ -500,6 +511,52 @@ def create_app(store: MongoKnowledgeStore | None = None, metadata: MetadataStore
                 project: str = Query(DEFAULT_PROJECT)) -> dict[str, Any]:
         return call(lambda: services().explore(project, concept, hops, source))
 
+    def _statuses(status: str | None) -> set[str] | None:
+        return {s for s in (status or "").split(",") if s} or None
+
+    @app.get("/api/knowledge/graph/view")
+    def graph_view(source: str | None = None, document_id: str | None = None, type: str | None = None,
+                   status: str | None = None, min_weight: float = Query(0.0, ge=0),
+                   limit: int = Query(150, ge=1, le=1000), project: str = Query(DEFAULT_PROJECT)) -> dict[str, Any]:
+        """Starting view of the map: most connected concepts after filters (status: comma-separated list)."""
+        return call(lambda: services().graph_view(project, source, document_id or None, type or None,
+                                                  _statuses(status), min_weight, limit))
+
+    @app.post("/api/knowledge/graph/expand")
+    def graph_expand(body: ExpandBody, project: str = Query(DEFAULT_PROJECT)) -> dict[str, Any]:
+        """Neighbours of concepts (1 to 3 levels), at most ``limit`` new ones, with edges to what is visible."""
+        return call(lambda: services().graph_expand(project, body.concepts, body.source, body.hops,
+                                                    body.document_id or None, body.type or None,
+                                                    _statuses(body.status), body.visible, body.limit))
+
+    @app.get("/api/knowledge/graph/export")
+    def graph_export(source: str | None = None, document_id: str | None = None, type: str | None = None,
+                     status: str | None = None, project: str = Query(DEFAULT_PROJECT)) -> dict[str, Any]:
+        """The governed graph with provenance, as every visualisation receives it."""
+        return call(lambda: services().graph_export(project, source, document_id or None, type or None,
+                                                    _statuses(status)))
+
+    @app.get("/api/graphify/status")
+    def graphify_status(source: str | None = None, document_id: str | None = None,
+                        project: str = Query(DEFAULT_PROJECT)) -> dict[str, Any]:
+        return call(lambda: services().graphify_status(project, source, document_id or None))
+
+    @app.post("/api/graphify/build")
+    def graphify_build(source: str | None = None, document_id: str | None = None,
+                       project: str = Query(DEFAULT_PROJECT)) -> dict[str, Any]:
+        """Render the knowledge graph with Graphify (`graphify cluster-only`, no LLM). Writes output files only."""
+        try:
+            return call(lambda: services().graphify_build(project, source, document_id or None))
+        except RuntimeError as exc:
+            raise HTTPException(500, str(exc)) from exc
+
+    @app.get("/api/graphify/{name}")
+    def graphify_file(name: str, source: str | None = None, document_id: str | None = None,
+                      project: str = Query(DEFAULT_PROJECT)) -> FileResponse:
+        path = call(lambda: services().graphify_file(project, name, source, document_id or None))
+        media = {"graph.html": "text/html", "GRAPH_REPORT.md": "text/markdown", "graph.json": "application/json"}
+        return FileResponse(path, media_type=media[name], headers={"Cache-Control": "no-cache"})
+
     @app.get("/api/knowledge/graph/path")
     def path(a: str, b: str, source: str | None = None, max_hops: int = Query(4, ge=1, le=6),
              project: str = Query(DEFAULT_PROJECT)) -> dict[str, Any]:
@@ -568,6 +625,11 @@ def create_app(store: MongoKnowledgeStore | None = None, metadata: MetadataStore
     @app.get("/api/projects/{project_id}/diagnostics")
     def diagnostics(project_id: str, probe_models: bool = False) -> dict[str, Any]:
         return call(lambda: services().diagnostics(project_id, probe_models))
+
+    @app.get("/api/projects/{project_id}/extraction")
+    def extraction_status(project_id: str) -> dict[str, Any]:
+        """Concept-first extraction per document (what the governed graph is built from)."""
+        return call(lambda: services().extraction_status(project_id))
 
     @app.get("/api/agents/activity")
     def agent_activity(agent: str | None = None, limit: int = Query(100, ge=1, le=1000),

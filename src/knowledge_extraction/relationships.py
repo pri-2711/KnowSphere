@@ -95,6 +95,7 @@ def build_relationships(
     by_id = {concept["_id"]: concept for concept in concepts}
     unit_pages: dict[str, tuple[str, int]] = {}
     unit_concepts: dict[str, set[str]] = defaultdict(set)
+    unit_names: dict[str, set[tuple[str, str]]] = defaultdict(set)   # (concept, name as merged) per page
     sentence_concepts: dict[tuple[str, int, int], set[str]] = defaultdict(set)
     sentence_info: dict[tuple[str, int, int], dict[str, Any]] = {}
     first_quote: dict[tuple[str, str], dict[str, Any]] = {}
@@ -103,6 +104,8 @@ def build_relationships(
             unit = mention["content_unit_id"]
             unit_pages[unit] = (mention["document_id"], mention["page_number"])
             unit_concepts[unit].add(concept["_id"])
+            for name in mention.get("names") or [concept["_id"]]:
+                unit_names[unit].add((concept["_id"], name))
             text = page_texts.get(unit, "")
             for start, end in mention.get("sentence_spans", []):
                 key = (unit, start, end)
@@ -140,6 +143,26 @@ def build_relationships(
                 pair_windows[(a, b)] += 1
                 pair_window_example.setdefault((a, b), window)
 
+    # The same statistics per name inside merged concepts: merging names (NASA with its full form) must not
+    # remove an association that one of those names had on its own; a window edge is kept when the concepts
+    # or any pair of their names pass the thresholds.
+    name_count: Counter = Counter()
+    name_pairs: Counter = Counter()
+    for window in windows:
+        present = sorted(set().union(*(unit_names[unit] for unit in window)))
+        name_count.update(present)
+        for i, x in enumerate(present):
+            for y in present[i + 1:]:
+                if x[0] != y[0]:
+                    name_pairs[(x, y) if x[0] < y[0] else (y, x)] += 1
+    best_name_pair: dict[tuple[str, str], tuple[int, float]] = {}
+    for (x, y), joint in name_pairs.items():
+        score = npmi(joint, name_count[x], name_count[y], len(windows))
+        if joint >= MIN_WINDOW_ONLY and score >= MIN_NPMI_WINDOW:
+            pair = (x[0], y[0])
+            if score > best_name_pair.get(pair, (0, -2.0))[1]:
+                best_name_pair[pair] = (joint, score)
+
     pair_sentences: dict[tuple[str, str], list[tuple[str, int, int]]] = defaultdict(list)
     for key, members in sentence_concepts.items():
         ordered = sorted(members)
@@ -159,11 +182,14 @@ def build_relationships(
         sentences = sorted(pair_sentences.get(pair, []))
         joint = pair_windows.get(pair, 0)
         score = npmi(joint, window_count[a], window_count[b], total)
+        by_name = best_name_pair.get(pair)
         if sentences:
-            if len(sentences) < MIN_SHARED_SENTENCES and score < MIN_NPMI_SENTENCE:
+            if len(sentences) < MIN_SHARED_SENTENCES and score < MIN_NPMI_SENTENCE and by_name is None:
                 continue
-        elif joint < MIN_WINDOW_ONLY or score < MIN_NPMI_WINDOW:
+        elif (joint < MIN_WINDOW_ONLY or score < MIN_NPMI_WINDOW) and by_name is None:
             continue
+        if by_name is not None:
+            score = max(score, by_name[1])          # the association as one of the merged names showed it
 
         evidence: list[dict[str, Any]] = []
         relation_votes: Counter = Counter()

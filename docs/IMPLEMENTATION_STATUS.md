@@ -58,7 +58,7 @@ Legend: **Done** (implemented and exercised by a test), **Partial**, **Missing**
 | Table and equation interpretation by a model | Missing | tables and equations are located (PyMuPDF) and their text is chunked; no dedicated prompt |
 | Document classification by a model | Missing | deterministic digital/scanned classification only |
 | Contradiction analysis | Done | deterministic (negation, values with unit conversion, inverse edges); no model step |
-| Benchmarks: RAM, latency, failures, quality | **Blocked** | harness done (`orchestration/benchmark.py`, `cli benchmark --model ... --chunks N [--dataset ...]`, tested with a fake). No model is pulled (Ollama 0.40.13 installed). Needs approval to pull `qwen2.5:7b` (about 4.7 GB) and run real inference |
+| Benchmarks: RAM, latency, failures, quality | Measured (2 chunks) | `qwen2.5:7b` on CPU: 284 s and 292 s per chunk, 0 failures, 14.5 concepts per chunk, Ollama RSS 4 719 MB (`output/reports/benchmark_qwen2.5_7b.json`). A 20-chunk run was not done; 10 real chunks were extracted in the pipeline instead (below) |
 | Prompt-injection protection | Done | untrusted-text rule in every extraction prompt, delimiter fencing, instruction detection sends candidates to review (`evidence_quality/injection.py`) |
 
 ### 4. Repository
@@ -131,11 +131,82 @@ Legend: **Done** (implemented and exercised by a test), **Partial**, **Missing**
 
 | Item | Status | Notes |
 |---|---|---|
-| NASA and its full form as one node, GLiNER graph ("Extracted mentions") | Done in code, **not yet applied to the real database** | Rule 1b in `merging.py`: an abbreviation the project's text defines ("Full Form (ABBR)" or "ABBR (Full Form)") with matching initials merges into the full form; ambiguous definitions merge nothing. Read-only dry run on the real data: 160 definitions found, 2 merges (NASA, MSIS), 0 false merges observed. Applying it rebuilds the `concepts` collection (`python -m src.api.cli rebuild`), which needs approval |
+| NASA and its full form as one node, GLiNER graph ("Extracted mentions") | Done, **applied to the real database 2026-11-18** (approved) | Rule 1b in `merging.py`: an abbreviation the project's text defines with matching initials is the canonical name, its full form an alias; ambiguous definitions merge nothing. Backup `backups/knowledge_map_20261118_082931` (verified record for record). 545 to 543 concepts, 813 to 797 relationships (796 re-pointed, 1 new); 3 813 mentions and every quote kept; 0 edges to removed IDs. Not defined in the documents, so left separate: MSFC / Marshall Space Flight Center, USAF / U.S. Air Force, AIAA / American Institute of Aeronautics and Astronautics |
+| Relationships keep associations when names merge | Done | `relationships.py`: a window edge is kept when the merged concepts or any pair of their names pass the thresholds |
+| Rebuild without the embedding model | Done | earlier embedding merges are reused (`embedding_previous`) instead of undone |
 | Same rule in the governed graph (Pass 2) | Done | `enrichment.cluster`; works without a model, respects reviewer "keep apart" decisions. Verified with a scripted model only (simulated); the real governed graph is empty until Pass 1 runs with Ollama |
 | Governed concept detail | Done | canonical name, names as written, description, type, relationships with names, documents and pages, evidence, status, merge history with reasons, resolution decisions, open duplicates |
 | Governed node click | Done | two race conditions fixed (an earlier graph load could redraw the map after a focused one; a late concept response could fill the panel after another click or a project switch). Real-browser regression test `tests/test_browser_governed.py` |
 | Graphify code graph | Done | `graphify-out/` (graph.html, graph.json, GRAPH_REPORT.md), local AST only; showed that `merge_concepts()` never reached the abbreviation logic before the fix |
+
+## Knowledge graph explorer (2026-11-18)
+
+| Item | Status | Notes |
+|---|---|---|
+| Progressive exploration of the real graph | Done | `retrieval/knowledge_graph.py` (`view`, `expand`), `/api/knowledge/graph/view` and `/expand`, `src/web/explorer.js`; both graph sources, canonical IDs |
+| Interactions | Done | zoom, pan, drag, select, hover neighbourhood, double-click expand, 1 or 2 level expand from the panel, search jumps to (and loads) a concept, Fit, Reset |
+| Filters, legend, statistics, states | Done | project (sidebar), document, type, governance status, minimum evidence; type and status legend; per-type and per-status counts; loading, empty and error states |
+| Performance (real data, 543 concepts, 797 relationships) | Measured | API: view 7 to 27 ms end to end (4 to 10 ms in the server), expand 1 to 3 levels 10 to 14 ms. Browser (headless Chrome): full render with layout 0.15 s for 50 concepts, 0.82 s for 150 (default start), 1.5 s for 300, 2.8 s for all 543 |
+| Browser tests | Done | `tests/test_browser_governed.py`: real mouse clicks and double-clicks, search, labels, governance panel, error state |
+
+## Graphify view of the knowledge graph (2026-11-18)
+
+| Item | Status | Notes |
+|---|---|---|
+| Shared export | Done | `GovernedGraph.export` and `GET /api/knowledge/graph/export`: the one repository-backed graph both visualisations read (the Cytoscape explorer through `view`/`expand` of the same object) |
+| Graphify adapter | Done | `src/orchestration/graphify_view.py`: node-link `graph.json` in Graphify's documented schema (ids `kp_<canonical id>`, `knowpal_id` kept; `file_type` concept or document; `mentioned_in` edges with pages; EXTRACTED for quoted relationships, INFERRED 0.75 for co-occurrence), rendered with `graphify cluster-only --no-label` in a subprocess without API keys. Writes files only |
+| API and frontend | Done | `/api/graphify/status`, `POST /api/graphify/build`, `/api/graphify/graph.html` and `GRAPH_REPORT.md`; "Visualisation" selector (Cytoscape Explorer / Graphify View) keeping project, graph source and document filter; stale-view detection by fingerprint |
+| Real data | Measured | 543 concepts and 4 documents, 1 389 links (797 relationships, 592 page-referenced mentions), 41 Graphify communities, export 0.5 s, render 5.9 s, NASA one node with its aliases, concept IDs identical to the Cytoscape view, database unchanged |
+| Limits of Graphify (version 0.9.112) | Documented | its viewer colours by its own communities (not KnowPal types) and its panel shows label, type, source and neighbours only; aliases, status, evidence and claims stay in graph.json (`graphify explain` shows them partly); community names need an LLM, so they stay "Community N"; the page needs unpkg.com for vis-network; it renders the whole graph at once (no progressive loading) |
+
+## Graph views: fixes of 2026-11-19
+
+| Item | Status | Notes |
+|---|---|---|
+| Graphify View answered "Not Found" | Fixed | the running server predated the Graphify endpoints (started 2026-11-18 09:12; no `/api/graphify/*` routes registered). Restarted; the page now explains a 404 from these endpoints instead of a bare "Not Found". A rebuild with unchanged data did not reload the frame (same URL): the build time is now part of the URL |
+| Governed concepts empty | Resolved 2026-11-22 (partial corpus) | real extraction ran on the first 10 chunks of the ECLSS brief; see "Pipeline audit and repair (2026-11-22)" |
+| Edge labels | Removed from both views | Cytoscape: no edge text (hover and selection only emphasise lines; arrows kept for directed types). Graphify: its renderer has no switch, so the build appends a script that sets edge font size 0 and clears edge hover text (render version 2; older views are reported out of date). Relationship records and types are unchanged and shown in the concept panel |
+
+## Pipeline audit and repair (2026-11-22)
+
+All four ECLSS documents (project ID `default`) are segmented: 1 479 chunks (brief 54, ICES 33, BVAD 785,
+NASA-STD-3000B 607). Real `qwen2.5:7b` extraction ran on the first 10 chunks of the brief (pages 1 to 5): 0 failures,
+96 to 419 s per chunk (mean 225 s). The governed graph now holds 70 concepts (66 verified, 3 needs review, 1 rejected)
+and 31 relationships (29 verified, 2 rejected), 0 dangling edges, 0 duplicate names. A second rebuild changed nothing.
+
+| Item | Status | Notes |
+|---|---|---|
+| `import fitz` FutureWarning | Fixed and verified | `import pymupdf as fitz` everywhere (PyMuPDF 2.0) |
+| Progress of long runs | Fixed and verified | a log line per chunk (characters, concepts, relationships, seconds, failures so far, minutes left and finish time) on stderr and in `output/logs/kg_extraction.log`; `kg_cli --status` and `GET /api/projects/{id}/extraction`; Documents rows show "governed graph: X of Y chunks extracted" |
+| Interrupt and resume | Fixed and verified | Ctrl+C keeps every saved chunk and still builds the graph (exit 130); the same command continues with pending and failed chunks; no duplicates on rerun (tested and checked on the real graph) |
+| Mid-run graph builds | Fixed and verified | `--graph-every N` rebuilds from stored decisions only (no model questions) |
+| Locks left by a killed process | Fixed and verified | same host and the owning PID is gone: taken over at once; long runs extend their lock per chunk |
+| Runaway model output | Fixed | `num_predict` (default 2048, `KM_OLLAMA_NUM_PREDICT`) caps each answer |
+| Quotes split by a second PDF column | Fixed and verified | words in order with up to 12 words of the other column between them; the stored quote is the exact source slice, marked `match: interleaved`. 17 real mentions recovered (they had been rejected as "no evidence quote") |
+| "Full Form (ABBR)" names, "&" vs "and" | Fixed and verified | the abbreviation becomes an alias; "&" reads as "and" in concept-first keys. Three ECLSS nodes became one |
+| Part and whole merged by the model | Fixed and verified | `qwen2.5:7b` said "same" for "Fecal & Urine" vs "Feces" and vs "Urine". Part-of-name pairs are no longer model questions and a model merge never joins a combined name with one of its parts. The three stay separate (needs review, possible duplicates) |
+| Re-validation of stored answers | Fixed and verified | records with an older `validation_version` are re-checked from the stored model answer at the next build, with no model call |
+| Full extraction of the corpus | **Blocked by CPU time** | 1 469 chunks left, about 92 hours at the measured mean. Resumable: `python -m src.api.kg_cli --all` |
+| Visual extraction | **Blocked** | `qwen2.5vl:3b` is not pulled |
+| Claims on real data | Not run | `--claims` doubles the model time; tested with fakes only |
+| fastembed download | Note | the first graph build downloaded `BAAI/bge-small-en-v1.5` (about 70 MB) from Hugging Face for embedding candidates (`KM_KG_EMBEDDINGS=0` turns it off) |
+
+## Knowledge map redesign (2026-11-22)
+
+Checked in headless Chrome on the real ECLSS data (governed graph 69 concepts, extracted mentions 543) and by
+`tests/test_graph_view.py` and `tests/test_browser_governed.py`.
+
+| Item | Status | Notes |
+|---|---|---|
+| Visual language | Done | shape and colour = concept type (shapes in `types.js`, so the grey concept-first types are told apart), size = relationships, outline = governance status, arrow = relationship type, dashed line = not confirmed, thickness = evidence quotes. Every value comes from an API field |
+| Labels | Done | constant on-screen size (10, 11.5 hubs, 13 selected, 9 relationships); collision culling by priority (selected, hovered, searched, neighbours, hubs, connections): 0 overlapping labels measured at every zoom level; 12, 56 and 64 labels at zoom 0.25, 0.5 and 1 on the 543-concept graph. Label pass 6 ms |
+| Layouts | Done | force-directed (fCoSE, vendored), hierarchical, circular, cluster-based (label propagation; unrelated concepts are in no cluster); concepts without a relationship on the map go to a grid; overlap removal after force layouts: 0 overlapping nodes measured. Positions are kept per project and graph, so reloading the view does not move anything |
+| Cytoscape 3.30.2 bug | Worked around | curved edges and "round-" polygon shapes throw ("reading 'corners'") and stopped the layout of the real governed graph; plain polygons are used and layout failures are shown, not hidden |
+| Interaction | Done | node: select, neighbourhood highlight, details; double-click or 1, 2, 3 hops; collapse; edge: label on hover or selection and a relationship panel with its evidence; tooltips; search highlights names and aliases on the map; keys / f l Esc |
+| Page | Done | toolbar (project, view, graph, search, layout, legend, display, full screen), filter bar (document, type, status, relationship type, minimum evidence, starting size), canvas with zoom and layout controls, details panel, status bar (totals, statuses, filters, layout time, labels shown) |
+| Display settings | Done | labels, relationship labels, lines, clusters, node size, label size, theme (system, light, dark); saved in the browser |
+| Dark theme | Done | the whole application, from design tokens |
+| Edge labels | By choice | not drawn on node selection (the earlier decision, kept by its test); drawn on hover, edge selection, or the display setting |
 
 ## Quality targets from the planning document
 
@@ -149,8 +220,7 @@ Legend: **Done** (implemented and exercised by a test), **Partial**, **Missing**
 
 ## Blockers that need a decision or approval
 
-1. Pull and benchmark local models (`ollama pull qwen2.5:7b`, `qwen2.5vl:3b`), then
-   `cli benchmark --model qwen2.5:7b --chunks 20`: real inference.
+1. Pull `qwen2.5vl:3b` for figures, and run the remaining 1 469 chunks with `qwen2.5:7b` (about 92 CPU hours).
 2. Build the semantic index (`cli semantic-index`): runs the fastembed model over about 4 000 passages.
 3. Install Docling in a separate environment to evaluate it on the scanned standard.
 4. Human review of `evaluation/datasets/eclss_seed.json` and a labelled extraction set.

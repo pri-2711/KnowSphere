@@ -93,6 +93,9 @@ class RuntimeConfig:
     ollama_url: str = _env("KM_OLLAMA_URL", "http://localhost:11434")
     ollama_timeout_seconds: float = float(_env("KM_OLLAMA_TIMEOUT", "600"))
     ollama_num_ctx: int = int(_env("KM_OLLAMA_NUM_CTX", "8192"))
+    # Upper bound on generated tokens per answer, so one runaway answer cannot hold a CPU for many minutes; an
+    # answer cut off here is retried with "return fewer, shorter items" (recovery.py).
+    ollama_num_predict: int = int(_env("KM_OLLAMA_NUM_PREDICT", "2048"))
     keep_alive: str = _env("KM_OLLAMA_KEEP_ALIVE", "5m")       # how long Ollama keeps a model loaded between calls
     vision_provider: str = _env("KM_VISION_PROVIDER", "ollama")
     vision_model: str = _env("KM_VISION_MODEL", "qwen2.5vl:3b")

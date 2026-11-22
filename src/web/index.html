@@ -73,39 +73,108 @@
       <p class="muted small">Citations use: [Document Title | Author/Editor | Year of Publication, p. N]. Empty fields show as "Unknown". Values come from <code>data/document_metadata.json</code>.</p>
     </section>
 
-    <!-- 2. Knowledge map -->
-    <section id="screen-map" class="screen" hidden>
-      <header class="screen-head">
-        <h1>Interactive knowledge map</h1>
-        <p>Explore connected concepts. Node size shows importance, color shows concept type.</p>
-      </header>
-      <div class="toolbar">
-        <div class="search-box">
-          <input id="concept-search" type="search" placeholder="Search concepts…" autocomplete="off">
-          <ul id="suggestions" class="suggestions" hidden></ul>
+    <!-- 2. Knowledge map: toolbar, filters, canvas with details panel, status bar -->
+    <section id="screen-map" class="screen screen-map" hidden>
+      <div id="map-shell" class="map-shell">
+        <div class="map-toolbar" role="toolbar" aria-label="Knowledge map">
+          <h1 class="map-title">Knowledge map</h1>
+          <label class="field"><span>Project</span><select id="map-project-select" title="Project"></select></label>
+          <label class="field"><span>View</span>
+            <select id="viz-mode" title="Visualisation">
+              <option value="cytoscape">Cytoscape Explorer</option>
+              <option value="graphify">Graphify View</option>
+            </select></label>
+          <label class="field"><span>Graph</span>
+            <select id="filter-source" title="Which graph to show">
+              <option value="gliner">Extracted mentions</option>
+              <option value="concept_first">Governed concepts</option>
+            </select></label>
+          <div class="search-box cy-only">
+            <input id="concept-search" type="search" placeholder="Search concepts and aliases  ( / )" autocomplete="off" aria-label="Search concepts and aliases">
+            <ul id="suggestions" class="suggestions" hidden></ul>
+          </div>
+          <label class="field cy-only"><span>Layout</span>
+            <select id="filter-layout" title="Graph layout">
+              <option value="force">Force-directed</option>
+              <option value="hierarchy">Hierarchical</option>
+              <option value="circle">Circular</option>
+              <option value="cluster">Cluster-based</option>
+            </select></label>
+          <div class="toolbar-group cy-only">
+            <button type="button" id="graph-legend-toggle" class="small" aria-expanded="false" aria-controls="legend-panel" title="What shapes, colours, outlines and lines mean ( l )">Legend</button>
+            <button type="button" id="graph-display-toggle" class="small" aria-expanded="false" aria-controls="display-panel">Display</button>
+            <button type="button" id="graph-fullscreen" class="small">Full screen</button>
+          </div>
         </div>
-        <select id="filter-source" title="Which graph to show">
-          <option value="gliner">Extracted mentions</option>
-          <option value="concept_first">Governed concepts</option>
-        </select>
-        <select id="filter-document"><option value="">All documents</option></select>
-        <select id="filter-type"><option value="">All types</option></select>
-        <label class="range">Min edge weight <input id="filter-weight" type="range" min="0" max="10" step="0.5" value="1"><span id="weight-value">1</span></label>
-        <select id="filter-limit">
-          <option value="100">100 nodes</option>
-          <option value="200" selected>200 nodes</option>
-          <option value="400">400 nodes</option>
-          <option value="800">800 nodes</option>
-        </select>
+
+        <div class="filter-bar" aria-label="Filters">
+          <select id="filter-document" title="Document"><option value="">All documents</option></select>
+          <select id="filter-type" class="cy-only" title="Concept type"><option value="">All types</option></select>
+          <select id="filter-status" class="cy-only" title="Governance status">
+            <option value="">All statuses</option>
+            <option value="verified,corroborated,adjudicated">Accepted only</option>
+            <option value="verified">Verified</option>
+            <option value="corroborated">Corroborated</option>
+            <option value="needs_review">Needs review</option>
+            <option value="candidate">Not validated</option>
+          </select>
+          <select id="filter-relation" class="cy-only" title="Relationship type (filters the lines on the map)"><option value="">All relationship types</option></select>
+          <label class="range cy-only" title="Hide relationships with fewer evidence quotes">Min evidence <input id="filter-weight" type="range" min="0" max="10" step="0.5" value="1"><span id="weight-value">1</span></label>
+          <select id="filter-limit" class="cy-only" title="Concepts in the starting view">
+            <option value="50">Start with 50</option>
+            <option value="150" selected>Start with 150</option>
+            <option value="300">Start with 300</option>
+            <option value="600">Start with 600</option>
+            <option value="1000">Start with 1000</option>
+          </select>
+          <button type="button" id="graph-reset" class="small cy-only" title="Reload the starting view (removes expansions)">Reset view</button>
+        </div>
+
+        <div id="graphify-pane" class="graphify-pane" hidden>
+          <p id="graphify-info" class="muted small"></p>
+          <div id="graphify-state" class="graphify-state" hidden></div>
+          <iframe id="graphify-frame" title="Graphify view of the knowledge graph" hidden></iframe>
+          <p class="muted small">Rendered by Graphify from the same governed export as the Cytoscape Explorer
+            (canonical concepts, aliases, governance status, relationships and page provenance). Colours show
+            Graphify's communities; click a node to see its source pages and neighbours.</p>
+        </div>
+
+        <div class="map-area cy-only">
+          <div class="cy-wrap">
+            <div id="cy" aria-label="Knowledge graph canvas"></div>
+            <div class="canvas-controls" role="group" aria-label="Zoom and layout">
+              <button type="button" id="graph-zoom-in" class="icon-button" title="Zoom in" aria-label="Zoom in">+</button>
+              <button type="button" id="graph-zoom-out" class="icon-button" title="Zoom out" aria-label="Zoom out">&minus;</button>
+              <button type="button" id="graph-fit" class="icon-button" title="Fit to screen ( f )" aria-label="Fit to screen">&#x2922;</button>
+              <button type="button" id="graph-relayout" class="icon-button" title="Reset layout: compute the layout again" aria-label="Reset layout">&#x21bb;</button>
+            </div>
+            <div id="legend-panel" class="popover legend-panel" hidden>
+              <div class="popover-head"><strong>Legend</strong><button type="button" class="icon-button" data-close-popover aria-label="Close the legend">&#x2715;</button></div>
+              <div id="type-legend"></div>
+              <p class="muted small legend-help">Click a concept to select it, double-click to expand its neighbours, click a line to
+                inspect the relationship and its evidence. Hover for a summary. Keys: / search, f fit, l legend, Esc clear.</p>
+            </div>
+            <div id="display-panel" class="popover display-panel" hidden>
+              <div class="popover-head"><strong>Display settings</strong><button type="button" class="icon-button" data-close-popover aria-label="Close the display settings">&#x2715;</button></div>
+              <div id="display-settings"></div>
+            </div>
+            <div id="graph-tip" class="graph-tip" role="tooltip" hidden></div>
+            <div id="graph-state" class="graph-state loading">Loading the graph…</div>
+          </div>
+          <aside id="panel" class="panel" aria-live="polite">
+            <p class="muted">Click a concept to see its description, aliases, related concepts and sources.</p>
+          </aside>
+        </div>
+
+        <footer class="status-bar cy-only" aria-label="Graph status">
+          <span id="graph-info"></span>
+          <span id="graph-stats" class="graph-stats"></span>
+          <span id="graph-filters"></span>
+          <span id="graph-layout"></span>
+          <span id="graph-labels"></span>
+          <span id="graph-note" aria-live="polite"></span>
+        </footer>
       </div>
-      <div class="map-area">
-        <div id="cy"></div>
-        <aside id="panel" class="panel">
-          <p class="muted">Click a concept to see its description, aliases, related concepts and sources.</p>
-        </aside>
-      </div>
-      <div id="type-legend"></div>
-      <p id="graph-info" class="muted small"></p>
     </section>
 
     <!-- 3. Ask -->
@@ -155,9 +224,16 @@
 </div>
 
 <script src="/static/vendor/cytoscape.min.js"></script>
+<!-- fCoSE force-directed layout (MIT, vendored); registers itself with Cytoscape -->
+<script src="/static/vendor/layout-base.js"></script>
+<script src="/static/vendor/cose-base.js"></script>
+<script src="/static/vendor/cytoscape-fcose.js"></script>
 <script src="/static/types.js"></script>
-<!-- sphere.js defines Sphere, which app.js uses while starting up, so it must load first -->
+<!-- sphere.js and explorer.js define Sphere and Explorer, which app.js uses while starting up: load them first -->
 <script src="/static/sphere.js"></script>
+<script src="/static/graph-view.js"></script>
+<script src="/static/explorer.js"></script>
+<script src="/static/graphify.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

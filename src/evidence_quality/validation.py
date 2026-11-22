@@ -17,10 +17,16 @@ from typing import Any, Callable, Iterable, Mapping
 
 from src.contracts.vocabulary import (CONCEPT_TYPES, RELATION_TYPES, Evidence, LocalConcept, LocalRelationship, best,
                                       chunk_offset_to_page, domain_expansion, looks_like_abbreviation, worst)
+from src.contracts.vocabulary import is_initialism
 from src.evidence_quality.injection import injection_markers
-from src.textutil import concept_key
+from src.textutil import name_key as concept_key   # "&" reads as "and" in concept-first keys
 
 MAX_NAME_WORDS = 8
+# 2: quotes split by an interleaved second column are found; "Full Form (ABBR)" names; "&" reads as "and".
+# Stored Pass 1 records with an older version are re-validated from the model's stored answer (no model call).
+VALIDATION_VERSION = 2
+MAX_INTERLEAVED_WORDS = 12          # words of another column allowed inside one quote
+_WORD_SPAN = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)*")
 _LINE_HYPHEN = re.compile(r"(\w)-\s*\n\s*(\w)")
 
 
@@ -67,6 +73,33 @@ def locate(text: str, quote: str) -> tuple[int, int] | None:
     return start, end
 
 
+def locate_interleaved(text: str, quote: str) -> tuple[int, int] | None:
+    """Find a quote whose words appear in order but are interrupted by text from another column (two-column PDFs
+    are stored with their columns interleaved). Returns the shortest raw span, or None. Quotes under four words are
+    not matched this way (too easy to find by chance)."""
+    wanted = [w.lower() for w in _WORD_SPAN.findall(quote)]
+    if len(wanted) < 4:
+        return None
+    words = [(m.group(0).lower(), m.start(), m.end()) for m in _WORD_SPAN.finditer(text)]
+    budget = min(MAX_INTERLEAVED_WORDS, len(wanted))
+    best: tuple[int, int] | None = None
+    for i, (word, start, _) in enumerate(words):
+        if word != wanted[0]:
+            continue
+        found, j, skipped = 1, i + 1, 0
+        while found < len(wanted) and j < len(words) and skipped <= budget:
+            if words[j][0] == wanted[found]:
+                found += 1
+            else:
+                skipped += 1
+            j += 1
+        if found == len(wanted) and skipped <= budget:
+            span = (start, words[j - 1][2])
+            if best is None or span[1] - span[0] < best[1] - best[0]:
+                best = span
+    return best
+
+
 def contains_name(text: str, names: Iterable[str]) -> bool:
     haystack, _ = _normalized(text)
     for name in names:
@@ -78,13 +111,16 @@ def contains_name(text: str, names: Iterable[str]) -> bool:
 
 
 def make_evidence(chunk: Mapping[str, Any], quote: str) -> Evidence | None:
-    found = locate(chunk["text"], quote)
+    """The quote located in the chunk; the stored quote is always the exact source slice."""
+    found, match = locate(chunk["text"], quote), "exact"
+    if found is None:
+        found, match = locate_interleaved(chunk["text"], quote), "interleaved"
     if found is None:
         return None
     start, end = found
     page = chunk_offset_to_page(chunk, start, end) or {}
     return {"chunk_id": chunk["_id"], "document_id": chunk["document_id"], "chunk_start": start, "chunk_end": end,
-            "quote": chunk["text"][start:end], **page}
+            "quote": chunk["text"][start:end], "match": match, **page}
 
 
 # ----------------------------------------------------------------- local rules
@@ -194,6 +230,9 @@ def validate_local(data: Mapping[str, Any], chunk: Mapping[str, Any]) -> tuple[l
     for raw in data.get("concepts", []):
         name = re.sub(r"\s+", " ", str(raw.get("name", ""))).strip()
         aliases = [re.sub(r"\s+", " ", a).strip() for a in raw.get("aliases") or [] if a and a.strip()]
+        suffix = re.fullmatch(r"(.+?)\s*\(([^()]{2,12})\)", name)
+        if suffix and is_initialism(suffix.group(2), suffix.group(1)):   # "Full Form (ABBR)": the full form names it
+            name, aliases = suffix.group(1).strip(), [suffix.group(2).strip(), *aliases]
         supported = [a for a in aliases if contains_name(chunk["text"], [a]) and concept_key(a) != concept_key(name)]
         concept: LocalConcept = {
             "name": name, "key": concept_key(name), "type": str(raw.get("type", "")).strip(),

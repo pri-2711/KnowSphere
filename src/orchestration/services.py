@@ -18,6 +18,7 @@ from __future__ import annotations
 import functools
 import json
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
@@ -216,6 +217,75 @@ class KnowledgeApplication:
             raise NotFound(f"Unknown concept in this project's {graph.source} graph: {missing[0]}")
         return {"source": graph.source, **graph.neighbourhood(concept_ids, max(1, min(hops, 3)), limit)}
 
+    def graph_view(self, project_id: str, source: str | None, document_id: str | None = None,
+                   concept_type: str | None = None, statuses: set[str] | None = None, min_weight: float = 0.0,
+                   limit: int = 150) -> dict[str, Any]:
+        """The map's starting view of either graph source, through the governed repository model."""
+        started = time.perf_counter()
+        result = self.knowledge_graph(project_id, source).view(document_id, concept_type, statuses, min_weight,
+                                                               max(1, min(limit, 1000)))
+        return {**result, "took_ms": round((time.perf_counter() - started) * 1000, 1)}
+
+    def graph_export(self, project_id: str, source: str | None, document_id: str | None = None,
+                     concept_type: str | None = None, statuses: set[str] | None = None) -> dict[str, Any]:
+        """The governed graph with provenance: the one export every visualisation (Cytoscape, Graphify) reads."""
+        return self.knowledge_graph(project_id, source).export(document_id, concept_type, statuses)
+
+    # ------------------------------------------------------------ Graphify view of the knowledge graph
+    def _graphify(self, project_id: str, source: str | None, document_id: str | None) -> tuple[Any, dict, Path]:
+        from src.orchestration import graphify_view
+        source = self.graph_source(project_id, source)
+        if document_id:
+            self.document(project_id, document_id)          # NotFound for another project's document
+        export = self.graph_export(project_id, source, document_id)
+        titles = {d.id: d.title or d.filename for d in self.repository.documents(project_id)}
+        return graphify_view, graphify_view.to_node_link(export, titles), \
+            graphify_view.output_dir(project_id, source, document_id)
+
+    def graphify_build(self, project_id: str, source: str | None = None,
+                       document_id: str | None = None) -> dict[str, Any]:
+        """Render the project's knowledge graph with Graphify (writes files under output/graphify, not the DB)."""
+        module, graph, folder = self._graphify(project_id, source, document_id)
+        if not any(n["file_type"] == "concept" for n in graph["nodes"]):
+            raise ValueError("This graph has no concepts to show")
+        return {**module.build(graph, folder), "stale": False}
+
+    def graphify_status(self, project_id: str, source: str | None = None,
+                        document_id: str | None = None) -> dict[str, Any]:
+        module, graph, folder = self._graphify(project_id, source, document_id)
+        record = module.read_record(folder)
+        concepts = sum(1 for n in graph["nodes"] if n["file_type"] == "concept")
+        return {"built": record is not None, "concepts_now": concepts, **(record or {}),
+                "stale": record is not None and (record.get("fingerprint") != module.fingerprint(graph)
+                                                 or record.get("render_version") != module.RENDER_VERSION)}
+
+    def graphify_file(self, project_id: str, name: str, source: str | None = None,
+                      document_id: str | None = None) -> Path:
+        from src.orchestration import graphify_view
+        if name not in ("graph.html", "GRAPH_REPORT.md", "graph.json"):
+            raise NotFound("Unknown Graphify output")
+        self.project(project_id)
+        if document_id:
+            self.document(project_id, document_id)
+        path = graphify_view.output_dir(project_id, self.graph_source(project_id, source), document_id) \
+            / "graphify-out" / name
+        if not path.is_file():
+            raise NotFound("The Graphify view has not been built yet")
+        return path
+
+    def graph_expand(self, project_id: str, concept_ids: list[str], source: str | None, hops: int = 1,
+                     document_id: str | None = None, concept_type: str | None = None,
+                     statuses: set[str] | None = None, visible: list[str] | None = None,
+                     limit: int = 40) -> dict[str, Any]:
+        started = time.perf_counter()
+        graph = self.knowledge_graph(project_id, source)
+        missing = [c for c in concept_ids if c not in graph.concepts]
+        if missing:
+            raise NotFound(f"Unknown concept in this project's {graph.source} graph: {missing[0]}")
+        result = graph.expand(concept_ids, max(1, min(hops, 3)), document_id, concept_type, statuses,
+                              visible or [], max(1, min(limit, 200)))
+        return {**result, "took_ms": round((time.perf_counter() - started) * 1000, 1)}
+
     def connection(self, project_id: str, a: str, b: str, source: str | None = None,
                    max_hops: int = 4) -> dict[str, Any]:
         graph = self.knowledge_graph(project_id, source)
@@ -395,6 +465,12 @@ class KnowledgeApplication:
                 "sources": document.get("sources", []), "structure": document.get("structure"),
                 "status": status, "stage": job["stage"] if job else None,
                 "format": document.get("format") or "pdf",
+                "extraction": {                       # concept-first (governed graph) progress of this document
+                    "chunks": units.count_documents({"document_id": document["_id"], "unit_type": "chunk"}),
+                    "extracted": units.count_documents({"document_id": document["_id"], "unit_type": "chunk",
+                                                        "extraction.status": "extracted"}),
+                    "failed": units.count_documents({"document_id": document["_id"], "unit_type": "chunk",
+                                                     "extraction.status": "failed"})},
                 "kind": assess(units.find({"document_id": document["_id"], "unit_type": "page"},
                                           {"extraction_method": 1, "quality_status": 1, "_id": 0}))["kind"],
                 "progress": job["progress"] if job else 1.0, "error": job["error"] if job else None,
@@ -710,6 +786,12 @@ class KnowledgeApplication:
             return True
         except Exception:
             return False
+
+    def extraction_status(self, project_id: str) -> dict[str, Any]:
+        """Concept-first extraction per document: chunks extracted, failed, pending, time per chunk, governed graph."""
+        from src.orchestration.kg_pipeline import extraction_status
+        project = self.project(project_id)
+        return extraction_status(self.store, project_id, project["name"])
 
     def agent_activity(self, project_id: str, agent: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         self.project(project_id)

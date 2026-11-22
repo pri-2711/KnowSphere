@@ -33,6 +33,8 @@ A separate, optional **concept-first pipeline** (`python -m src.api.kg_cli`) use
 - **Other formats**: DOCX, HTML and Markdown are ingested as logical pages through the same path as PDFs; each document gets a quality report (digital, scanned or mixed).
 - **Agents (MCP)**: a local MCP server gives Claude Code, Codex and other clients 14 tools (search, research, documents, concepts, claims, evidence, graph exploration, contradictions, project context, proposals) with per-agent project and scope grants and an audit log. See `docs/MCP.md`.
 - **Operations**: one writer per project (locks across processes), backup and restore of a project, diagnostics, JSON logs (`KM_LOG_FORMAT=json`), evaluation of retrieval and citations against labelled datasets, and a model benchmark harness. Status of every requirement: `docs/IMPLEMENTATION_STATUS.md`.
+- **Knowledge graph explorer** (Knowledge Map screen): starts with the most connected concepts of either graph source and grows on demand. Double-click a concept or use its panel to add its neighbours one or more levels deep (at most 40 new concepts per step, 600 on screen), search to jump to any concept, filter by document, type and governance status. Hovering highlights a neighbourhood, relationship labels appear when zoomed in or selected, the outline shows the governance status, and the panel shows the concept's evidence, documents, resolution history and governance checks. Nodes are canonical concept IDs from the repository (`GET /api/knowledge/graph/view`, `POST /api/knowledge/graph/expand`).
+- **Graphify View** (Knowledge Map screen, "Visualisation" selector): the same knowledge graph rendered by [Graphify](https://github.com/Graphify-Labs/graphify) (`graphifyy`, optional). KnowPal exports the governed graph (canonical concepts with aliases, status, evidence, claims and page provenance; documents; relationships) as Graphify's node-link `graph.json` and runs `graphify cluster-only --no-label` (no LLM) to produce `graph.html` and `GRAPH_REPORT.md` under `output/graphify/<project>/<source>/<document>/`. `graphify explain`, `path` and `query` also work on that file. The page loads vis-network from unpkg.com, so it needs an internet connection; the Cytoscape Explorer works offline.
 - **Web app** at `http://localhost:8000` with five screens: Overview, Documents, Knowledge Map (extracted mentions or governed concepts), Research, Review.
 
 ## Tech stack
@@ -52,7 +54,7 @@ A separate, optional **concept-first pipeline** (`python -m src.api.kg_cli`) use
 | Keyword search | Own BM25 code, Snowball stemmer (`snowballstemmer`) | Pure Python dictionaries; no search server or vector store. |
 | Graph | NetworkX (PageRank computed with NumPy) | In-memory graph built from MongoDB; no Neo4j. |
 | API | FastAPI, uvicorn | One process serves the API and the web page. |
-| Frontend | Plain HTML/CSS/JavaScript, Cytoscape.js 3.30.2 (vendored in `src/web/vendor/`) | No Node.js, no build step; works offline. |
+| Frontend | Plain HTML/CSS/JavaScript, Cytoscape.js 3.30.2 with the fCoSE layout (cytoscape-fcose 2.2.0, cose-base 2.2.0, layout-base 2.0.1, all MIT, vendored in `src/web/vendor/`) | No Node.js, no build step; works offline. |
 | Tests | pytest, mongomock, mocked models | No database server or model download needed for tests. |
 
 All versions are pinned in `requirements.txt`.
@@ -183,13 +185,15 @@ python -m src.api.kg_cli --all
 python -m src.api.kg_cli --all --claims                               # also claim candidates
 python -m src.api.kg_cli --all --visual --no-concepts                 # figures only (Qwen2.5-VL + OCR)
 python -m src.api.kg_cli --rebuild-only                               # Pass 2 + governance, no model calls
+python -m src.api.kg_cli --status                                     # per document: extracted, failed, pending
+python -m src.api.kg_cli --all --graph-every 20                       # governed graph grows during the run
 ```
 
 **Domain and abbreviations.** The extraction prompt tells the model the domain (space technology, aerospace and systems engineering, spacecraft and satellites, NASA documentation, requirements, V&V, integration and testing) and to extract one concept per term: the full form as the name and the abbreviation as an alias. Full forms are used only when the passage states them or when they are in the standard list in `src/contracts/vocabulary.py` (`DOMAIN_ABBREVIATIONS`: NASA, MBSE, V&V, ICD; SE only when the passage supports it); anything else stays unresolved. Validation sends an expansion the passage does not state to review, and Pass 2 merges an abbreviation used alone in another document into its full form unless two concepts claim it.
 
 **Canonical concept resolution.** After the rule-based merges, Pass 2 asks the same text model about pairs the rules left apart that may still be one thing: a short name whose letters are another name's initials ("ECLSS"), an alias claimed by several concepts, and names that are close in meaning but not in spelling ("spacecraft bus" and "satellite platform"). Candidates come from general rules, not a list of terms; the model decides from the passages each name occurs in and answers same, different or unsure. Only "same" merges (the variants become aliases, relationships move to the canonical node, every mention keeps its document, page and quote). "Unsure", or an abbreviation that matches several concepts, merges nothing and sends the concepts to review through governance (`possible_duplicate` check). Names that differ in a number or a negation never merge. Decisions are stored per project in `kg_resolutions` and reused, so reruns and rebuilds without a model give the same graph. At most `KM_KG_RESOLVE_PAIRS` (default 50) new questions are asked per build; `KM_KG_RESOLVE=0` turns resolution off.
 
-With Ollama nothing leaves the machine, but CPU inference is slow; start with `--limit-chunks` to check speed and quality. With Claude, chunks are sent to the API, which costs money per token and shares that text with Anthropic. Chunk counts on the current four documents: ICES-2023-74 33, eclss-technical-brief 54, BVAD 777, NASA-STD-3000B 607.
+With Ollama nothing leaves the machine, but CPU inference is slow: measured on the development laptop (Core i5-11300H, no usable GPU) `qwen2.5:7b` takes about 5 minutes per chunk (284 to 396 s), so the 1 479 chunks of the four ECLSS documents need about 4 to 5 days of CPU time (mean 225 s per chunk over the first 10 real chunks). Every chunk is saved when it is done, each one prints a progress line with an estimate of the time left (also in `output/logs/kg_extraction.log`), Ctrl+C stops after the current chunk and still builds the governed graph from what was extracted, and running the same command again continues with the remaining and failed chunks. Start with `--limit-chunks` to check speed and quality. With Claude, chunks are sent to the API, which costs money per token and shares that text with Anthropic. Chunk counts on the current four documents: ICES-2023-74 33, eclss-technical-brief 54, BVAD 785, NASA-STD-3000B 607.
 
 **What each step does**
 
@@ -305,7 +309,8 @@ src/knowledge_repository/   MongoDB store, canonical mapping, repository, projec
 src/retrieval/              inverted index, BM25, extractive answers, citation validator, NetworkX graph
 src/orchestration/          pipeline stages, concept-first pipeline, document lifecycle, watcher, stage tracking, services
 src/api/                    interfaces: FastAPI app, CLI (cli.py, kg_cli.py), Obsidian exporter
-src/web/                    HTML, CSS, JavaScript, vendored Cytoscape.js
+src/web/                    HTML, CSS, JavaScript (graph-view.js: map styles, layouts, labels, legend;
+                            explorer.js: what is on the map), vendored Cytoscape.js and fCoSE
 src/config.py, envcheck.py, textutil.py   settings, version check, text helpers
 tests/                      pytest suite (mongomock, mocked models)
 ```

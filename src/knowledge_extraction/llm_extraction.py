@@ -15,7 +15,7 @@ from src.contracts.interfaces import TextModel as LLMClient
 from src.knowledge_extraction.prompts import PROMPT_VERSION, SYSTEM_PROMPT, user_prompt
 from src.knowledge_extraction.recovery import run_with_recovery
 from src.knowledge_extraction.llm_schema import EXTRACTION_SCHEMA
-from src.evidence_quality.validation import validate_local
+from src.evidence_quality.validation import VALIDATION_VERSION, validate_local
 
 EXTRACTED, FAILED = "extracted", "failed"
 
@@ -40,6 +40,7 @@ def extract_chunk(chunk: Mapping[str, Any], client: LLMClient, max_retries: int,
         "method": "llm",
         "text_sha256": chunk["text_sha256"],
         "prompt_version": PROMPT_VERSION,
+        "validation_version": VALIDATION_VERSION,
         "model": client.model,
         "attempts": result.attempts,
         "retries": result.retries,

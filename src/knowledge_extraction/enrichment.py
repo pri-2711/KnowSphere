@@ -5,7 +5,7 @@ name key, then groups are merged when they are the same idea:
 
 0. ``abbreviation_defined``: the project's text defines an abbreviation ("National
    Aeronautics and Space Administration (NASA)") whose letters are the full form's
-   initials; the full form is canonical. Ambiguous definitions merge nothing.
+   initials; the abbreviation is canonical. Ambiguous definitions merge nothing.
 1. ``alias``: a group's name is an alias another passage gave for a concept
    ("Systems Engineering (SE)"). An alias claimed for two different concepts is
    ambiguous and merges nothing.
@@ -36,7 +36,7 @@ from src.contracts.vocabulary import best
 from src.knowledge_extraction.merging import _digits, _negates, _only_variants
 from src.knowledge_extraction.resolution import ConceptResolver, resolve
 from src.contracts.ids import DEFAULT_PROJECT, scoped_id
-from src.textutil import concept_key, normalize_concept, singularize, stem
+from src.textutil import name_key as concept_key, normalize_concept, singularize, stem  # "&" reads as "and"
 
 # Types that may describe the same thing; others merge only with themselves.
 TYPE_GROUPS = {"concept": "idea", "principle": "idea", "method": "activity", "process": "activity",
@@ -150,6 +150,14 @@ class _UnionFind:
         self.parent[drop] = keep
         self.members[keep] |= self.members.pop(drop)
 
+    def make_root(self, key: str) -> None:
+        """Make ``key`` the canonical member of the cluster it is already in."""
+        root = self.find(key)
+        if root != key:
+            self.parent[key] = key
+            self.parent[root] = key
+            self.members[key] = self.members.pop(root)
+
 
 # ---------------------------------------------------------------- matchers
 def alias_candidates(groups: Mapping[str, Group]) -> tuple[list[tuple[str, float, str, str]], list[dict[str, Any]]]:
@@ -224,25 +232,6 @@ def cluster(groups: Mapping[str, Group], config: EnrichmentConfig, embedder: Emb
         return any((x in members_a and y in members_b) or (y in members_a and x in members_b) for x, y in apart)
 
     log: list[dict[str, Any]] = []
-    for short, full_forms in sorted((definitions or {}).items()):
-        present = {key: quote for key, quote in full_forms.items() if key in groups and key != short}
-        if short not in groups or not present:
-            continue
-        if len(present) > 1:                     # defined as several things in this project: never guess
-            for key in sorted(present):
-                log.append({"rule": "abbreviation_defined", "score": 1.0, "a": groups[key].name, "b": groups[short].name,
-                            "keys": [key, short], "decision": "rejected",
-                            "reason": "ambiguous: defined with several full forms in this project"})
-            continue
-        (full, quote), = present.items()
-        reason = _hard_guard(groups[full], groups[short]) or (
-            "a reviewer kept these apart" if kept_apart(full, short) else None)
-        log.append({"rule": "abbreviation_defined", "score": 1.0, "a": groups[full].name, "b": groups[short].name,
-                    "keys": [full, short], "decision": "rejected" if reason else "merged",
-                    "reason": reason or f"defined in the text: {quote}"})
-        if not reason:
-            union.union(full, short, keep=union.find(full))
-
     alias, alias_log = alias_candidates(groups)
     log += alias_log
     candidates = alias + sorted(fuzzy_candidates(groups, config), key=lambda c: -c[1])
@@ -275,8 +264,34 @@ def cluster(groups: Mapping[str, Group], config: EnrichmentConfig, embedder: Emb
                     "decision": "rejected" if reason else "merged", "reason": reason or ""})
         if not reason:
             union.union(a, b)
-        elif rule != "alias" and not any(hard in reason for hard in HARD_GUARDS) and "reviewer" not in reason:
+        # Pairs kept apart because one name is part of the other ("Urine" in "Fecal & Urine") are not model
+        # questions: broader/narrower terms are different concepts, and a 7B model on CPU often says "same".
+        elif rule != "alias" and not any(hard in reason for hard in HARD_GUARDS) and "reviewer" not in reason \
+                and "sub-phrase" not in reason:
             synonyms.append((score / 100 if rule == "fuzzy" else score, a, b))
+    # Defined abbreviations join after the rule-based merges, so variants of the full form have joined it.
+    for short, full_forms in sorted((definitions or {}).items()):
+        present = {key: quote for key, quote in full_forms.items() if key in groups and key != short}
+        if short not in groups or not present:
+            continue
+        if len(present) > 1:                     # defined as several things in this project: never guess
+            for key in sorted(present):
+                log.append({"rule": "abbreviation_defined", "score": 1.0, "a": groups[key].name, "b": groups[short].name,
+                            "keys": [key, short], "decision": "rejected",
+                            "reason": "ambiguous: defined with several full forms in this project"})
+            continue
+        (full, quote), = present.items()
+        reason = _hard_guard(groups[full], groups[short]) or (
+            "a reviewer kept these apart" if kept_apart(full, short) else None)
+        log.append({"rule": "abbreviation_defined", "score": 1.0, "a": groups[short].name, "b": groups[full].name,
+                    "keys": [short, full], "decision": "rejected" if reason else "merged",
+                    "reason": reason or f"defined in the text: {quote}"})
+        if not reason:
+            if union.find(short) == union.find(full):
+                union.make_root(short)           # already joined by another rule: the abbreviation names it
+            else:
+                union.union(short, full, keep=union.find(short))
+
     for a, b in (resolver.pairs("same") if resolver else []):       # manual merges by a reviewer
         if a in groups and b in groups and union.find(a) != union.find(b):
             reason = "a reviewer kept these apart" if kept_apart(a, b) else None

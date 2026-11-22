@@ -50,14 +50,14 @@ class PyMuPDFStructureParser:
 
     def available(self) -> bool:
         try:
-            import fitz  # noqa: F401
+            import pymupdf as fitz  # PyMuPDF (the `fitz` module name is deprecated)
         except ImportError:
             return False
         return True
 
     def parse(self, pdf_path: Path, project_id: str, document_id: str,
               document_version_id: str | None = None) -> ParsedDocument:
-        import fitz
+        import pymupdf as fitz  # PyMuPDF (the `fitz` module name is deprecated)
 
         provenance = Provenance(component=COMPONENT, method="pymupdf", model=f"pymupdf-{fitz.VersionBind}")
         units: list[ContentUnit] = []

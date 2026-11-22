@@ -72,7 +72,8 @@ class OllamaModel:
     def _chat(self, chat: list[dict[str, Any]], schema: dict[str, Any]) -> LLMResponse:
         body = {"model": self.model, "messages": chat, "stream": False, "format": schema,
                 "keep_alive": self.config.keep_alive,
-                "options": {"temperature": 0, "num_ctx": self.config.ollama_num_ctx}}
+                "options": {"temperature": 0, "num_ctx": self.config.ollama_num_ctx,
+                            "num_predict": self.config.ollama_num_predict}}
         status, data, raw = self.transport(f"{self.config.ollama_url}/api/chat", body,
                                            self.config.ollama_timeout_seconds)
         if status == 404:

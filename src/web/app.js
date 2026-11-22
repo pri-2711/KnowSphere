@@ -52,12 +52,26 @@ function citationButton(citation, unitId, quote) {
 }
 
 // ------------------------------------------------------------------ navigation
+// Visualisation of the Knowledge Map: the Cytoscape Explorer or the Graphify View (same project and filters).
+const vizMode = () => $("#viz-mode").value;
+
+function applyViz() {
+  const graphify = vizMode() === "graphify";
+  document.querySelectorAll("#screen-map .cy-only").forEach((element) => { element.hidden = graphify; });
+  $("#graphify-pane").hidden = !graphify;
+  try { localStorage.setItem("km-viz", vizMode()); } catch (e) { /* per-browser convenience only */ }
+  if ($("#screen-map").hidden) return;
+  if (graphify) GraphifyView.refresh();
+  else if (cy) { cy.resize(); if (!cy.nodes().length) loadGraph(); }
+  else ensureGraph();
+}
+
 function showScreen(name) {
   const screens = ["overview", "documents", "map", "ask", "review"];
   if (!screens.includes(name)) name = "overview";
   for (const screen of screens) $(`#screen-${screen}`).hidden = screen !== name;
   document.querySelectorAll(".nav-link").forEach((link) => link.classList.toggle("active", link.dataset.screen === name));
-  if (name === "map") ensureGraph();
+  if (name === "map") { if (vizMode() === "graphify") GraphifyView.refresh(); else ensureGraph(); }
   if (name === "overview") Sphere.loadOverview();
   if (name === "review") Sphere.loadReview();
 }
@@ -87,6 +101,14 @@ function sourceLabel(sources) {
     `watched folder: ${source.slice(6)}` : source).join(", ");
 }
 
+// Concept-first extraction progress of a document (what the governed graph is built from).
+function extractionHint(x) {
+  if (!x) return "";
+  if (!x.chunks) return `<span class="hint">governed graph: not segmented yet</span>`;
+  const failed = x.failed ? `, ${x.failed} failed (retried on the next run)` : "";
+  return `<span class="hint">governed graph: ${x.extracted} of ${x.chunks} chunks extracted${failed}</span>`;
+}
+
 function renderDocuments(docs) {
   documentsCache = docs;
   const rows = docs.map((doc) => {
@@ -95,7 +117,7 @@ function renderDocuments(docs) {
     const stage = busy ? `<span class="hint">${escapeHtml(doc.stage || "")}</span>` : "";
     const error = doc.error ? `<span class="hint">${escapeHtml(doc.error)}</span>` : "";
     return `<tr data-id="${escapeHtml(doc.id)}">
-      <td><span class="doc-name">${escapeHtml(doc.filename)}</span><span class="hint">${doc.images} images, ${doc.concepts} concepts</span><span class="hint">${escapeHtml(sourceLabel(doc.sources))}</span></td>
+      <td><span class="doc-name">${escapeHtml(doc.filename)}</span><span class="hint">${doc.images} images, ${doc.concepts} concepts</span>${extractionHint(doc.extraction)}<span class="hint">${escapeHtml(sourceLabel(doc.sources))}</span></td>
       <td>${doc.pages}</td>
       <td><span class="badge ${escapeHtml(doc.status)}">${escapeHtml(doc.status)}</span>${progress}${stage}${error}</td>
       <td>${metadataInput(doc, "title")}</td>
@@ -231,76 +253,36 @@ function fillDocumentFilter(docs) {
   select.value = current;
 }
 
-function graphQuery(focus) {
-  const params = new URLSearchParams({ limit: $("#filter-limit").value, min_weight: $("#filter-weight").value });
-  if ($("#filter-document").value) params.set("document_id", $("#filter-document").value);
-  if ($("#filter-type").value) params.set("type", $("#filter-type").value);
-  if (focus) params.set("focus", focus);
-  params.set("source", graphSource());
-  return `/api/graph?${params}`;
-}
-
-// Each graph load and each concept request gets a number; a response is shown only if no newer request was
-// made since (and the project did not change). Without this, a slower earlier load could redraw the map after a
-// focused one (losing the selected node) and a slow concept request could fill the panel with a stale concept.
+// Each concept request gets a number; a response is shown only if no newer request was made since (and the
+// project did not change), so a slow request never fills the panel with a stale concept. Graph loads are
+// numbered the same way inside explorer.js.
 let graphRequest = 0;
 let conceptRequest = 0;
 
-async function loadGraph(focus) {
-  const ticket = ++graphRequest;
-  const project = currentProject;
-  const data = await api(graphQuery(focus));
-  if (ticket !== graphRequest || project !== currentProject) return;   // a newer load or another project
-  const typeSelect = $("#filter-type");
-  if (typeSelect.options.length <= 1) {
-    typeSelect.innerHTML += data.types.map((type) => `<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join("");
-    Types.paintSelect(typeSelect);
-    $("#type-legend").innerHTML = Types.legend(data.types);
-  }
-  const importances = data.elements.filter((el) => !el.data.source).map((el) => el.data.importance);
-  const maxImportance = Math.max(...importances, 1e-9);
-  for (const el of data.elements) {
-    if (!el.data.source) {
-      el.data.size = 18 + 52 * Math.sqrt(el.data.importance / maxImportance);
-      const typeStyle = Types.style(el.data.type);
-      el.data.color = typeStyle.color;
-      el.data.border = typeStyle.border;
-    }
-  }
-  cy.elements().remove();
-  cy.add(data.elements);
-  cy.layout({ name: "cose", animate: false, nodeRepulsion: 9000, idealEdgeLength: 90, randomize: true, fit: true, padding: 30 }).run();
-  $("#graph-info").textContent = data.total_nodes === 0
-    ? (data.source === "concept_first"
-      ? "The governed graph of this project is empty: no concept-first extraction has run yet (python -m src.api.kg_cli --all). Choose \"Extracted mentions\" to see the GLiNER graph."
-      : "This project has no concepts yet: add documents on the Documents screen.")
-    : `Showing ${data.node_count} of ${data.total_nodes} concepts and ${data.edge_count} of ${data.total_edges} relationships.`;
-  if (focus) selectNode(focus);
+// The map is the progressive explorer (explorer.js): a starting view, then neighbours on demand.
+function loadGraph(focus) {
+  return Explorer.load(focus);
 }
 
 function ensureGraph() {
   if (cy) return;
+  GraphView.applyTheme();                  // the stylesheet reads the theme's colours
+  // Styles, layouts and labels are in graph-view.js. Concept labels are culled where they would collide, so
+  // panning stays smooth without hiding edges while moving.
   cy = cytoscape({
     container: $("#cy"),
-    minZoom: 0.15,
-    maxZoom: 3,
-    style: [
-      { selector: "node", style: {
-        "background-color": "data(color)", width: "data(size)", height: "data(size)", label: "data(label)",
-        "font-size": 10, "text-valign": "center", "text-halign": "center", "text-wrap": "wrap", "text-max-width": 90,
-        color: "#1d2b2a", "text-outline-color": "#ffffff", "text-outline-width": 2, "border-width": 1.5, "border-color": "data(border)" } },
-      { selector: "node:selected", style: { "border-width": 4, "border-color": "#1f4e4a" } },
-      { selector: "edge", style: {
-        width: "mapData(weight, 0, 15, 1, 6)", "line-color": "#c9c2b6", "curve-style": "haystack", opacity: 0.7 } },
-      { selector: "edge[relation != 'related_to']", style: {
-        "line-color": "#1f4e4a", "curve-style": "bezier", "target-arrow-shape": "triangle", "target-arrow-color": "#1f4e4a",
-        label: "data(relation)", "font-size": 8, color: "#1f4e4a", "text-rotation": "autorotate" } },
-      { selector: ".faded", style: { opacity: 0.15 } },
-    ],
+    minZoom: 0.08,
+    maxZoom: 4,
+    motionBlur: false,
+    style: GraphView.stylesheet(),
   });
   cy.on("tap", "node", (event) => selectNode(event.target.id()));
-  cy.on("tap", (event) => { if (event.target === cy) cy.elements().removeClass("faded"); });
-  loadGraph().catch((e) => { $("#graph-info").textContent = `Could not load the graph: ${e.message}`; });
+  cy.on("tap", (event) => {
+    if (event.target !== cy) return;
+    cy.batch(() => { cy.elements().removeClass("faded"); cy.$(":selected").unselect(); });
+  });
+  Explorer.setup();
+  loadGraph();
 }
 
 async function selectNode(conceptId) {
@@ -309,9 +291,11 @@ async function selectNode(conceptId) {
   const source = graphSource();            // the graph the node belongs to; the ID is the canonical concept ID
   const node = cy.getElementById(conceptId);
   if (node.nonempty()) {
-    cy.elements().addClass("faded");
-    node.closedNeighborhood().removeClass("faded");
-    cy.$(":selected").unselect();
+    cy.batch(() => {
+      cy.elements().addClass("faded");
+      node.closedNeighborhood().removeClass("faded");
+      cy.$(":selected").unselect();
+    });
     node.select();
     cy.animate({ center: { eles: node }, duration: 300 });
   }
@@ -322,7 +306,11 @@ async function selectNode(conceptId) {
     const html = source === "concept_first"
       ? Sphere.renderKnowledgeConcept(await api(`/api/knowledge/concepts/${encodeURIComponent(conceptId)}?source=concept_first`))
       : renderConcept(await api(`/api/concepts/${encodeURIComponent(conceptId)}`));
-    if (current()) panel.innerHTML = html;
+    if (current()) {
+      panel.innerHTML = Explorer.panelActions(conceptId) + html
+        + `<h3>Governance</h3><div class="governance"><p class="muted small">Loading…</p></div>`;
+      Explorer.governance(conceptId, current);
+    }
   } catch (e) {
     if (current()) panel.innerHTML = `<p class="muted">Could not load concept: ${escapeHtml(e.message)}</p>`;
   }
@@ -365,21 +353,30 @@ function setupMap() {
   const choose = async (item) => {
     input.value = item.name;
     close();
-    await loadGraph(item.id);
+    await Explorer.focusNode(item.id);     // jump to the node; it is added with its neighbours if not shown yet
   };
   input.addEventListener("input", () => {
     clearTimeout(timer);
     const q = input.value.trim();
-    if (!q) { close(); return; }
+    if (!q) { close(); GraphView.highlightMatches(""); return; }
     timer = setTimeout(async () => {
       const path = graphSource() === "concept_first"
         ? `/api/knowledge/concepts?q=${encodeURIComponent(q)}&source=concept_first`
         : `/api/concepts/autocomplete?q=${encodeURIComponent(q)}&limit=10`;
       try { items = (await api(path)).slice(0, 10); } catch (e) { items = []; }
-      list.innerHTML = items.map((item, index) => `<li data-index="${index}"><span>${Types.dot(item.type)}${escapeHtml(item.name)}</span>${item.type ? Types.badge(item.type) : ""}</li>`).join("")
-        || `<li class="muted">No matching concept</li>`;
+      if (input.value.trim() !== q) return;          // a newer search is on its way
+      const onMap = GraphView.highlightMatches(q);
+      const lower = q.toLowerCase();
+      list.innerHTML = items.map((item, index) => {
+        const alias = !String(item.name).toLowerCase().includes(lower)
+          && (item.aliases || []).find((a) => String(a).toLowerCase().includes(lower));
+        const shown = cy && cy.getElementById(item.id).nonempty() ? '<span class="muted small">on the map</span>' : "";
+        return `<li data-index="${index}"><span>${Types.dot(item.type)}${escapeHtml(item.name)}${alias ? ` <span class="muted small">alias: ${escapeHtml(alias)}</span>` : ""}</span>
+          <span class="suggestion-meta">${shown}${item.type ? Types.badge(item.type) : ""}</span></li>`;
+      }).join("") || `<li class="muted">No matching concept</li>`;
+      list.insertAdjacentHTML("beforeend", `<li class="muted small suggestions-foot">${onMap} on the map highlighted · Enter to focus</li>`);
       list.hidden = false;
-    }, 150);
+    }, 200);
   });
   input.addEventListener("keydown", (event) => {
     if (list.hidden || !items.length) return;
@@ -398,14 +395,45 @@ function setupMap() {
   });
   document.addEventListener("click", (event) => { if (!event.target.closest(".search-box")) close(); });
   $("#filter-weight").addEventListener("input", () => { $("#weight-value").textContent = $("#filter-weight").value; });
+  // Legend and display settings: popovers over the canvas, so the graph keeps the space.
+  const popovers = { "#graph-legend-toggle": "#legend-panel", "#graph-display-toggle": "#display-panel" };
+  for (const [button, panel] of Object.entries(popovers)) {
+    $(button).addEventListener("click", () => {
+      const open = $(panel).hidden;
+      Object.entries(popovers).forEach(([b, p]) => { $(p).hidden = true; $(b).setAttribute("aria-expanded", "false"); });
+      $(panel).hidden = !open;
+      $(button).setAttribute("aria-expanded", String(open));
+    });
+  }
+  document.querySelectorAll("[data-close-popover]").forEach((b) => b.addEventListener("click", () => {
+    b.closest(".popover").hidden = true;
+    Object.keys(popovers).forEach((key) => $(key).setAttribute("aria-expanded", "false"));
+  }));
+  GraphView.bindSettings($("#display-settings"));
+  $("#graph-fullscreen").addEventListener("click", () => GraphView.toggleFullscreen($("#map-shell")));
+  document.addEventListener("fullscreenchange", () => {
+    $("#graph-fullscreen").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+    if (cy) setTimeout(() => cy.resize(), 50);
+  });
+  $("#map-project-select").addEventListener("change", (event) => switchProject(event.target.value));
+  document.addEventListener("keydown", (event) => {      // map shortcuts, never while typing
+    if ($("#screen-map").hidden || vizMode() !== "cytoscape" || !cy || event.target.closest("input, select, textarea")) return;
+    if (event.key === "/") { event.preventDefault(); input.focus(); }
+    else if (event.key === "f") $("#graph-fit").click();
+    else if (event.key === "l") $("#graph-legend-toggle").click();
+    else if (event.key === "Escape") cy.batch(() => { cy.elements().removeClass("faded"); cy.$(":selected").unselect(); });
+  });
   $("#filter-type").addEventListener("change", () => Types.setVars($("#filter-type"), $("#filter-type").value));
-  ["#filter-document", "#filter-type", "#filter-weight", "#filter-limit"].forEach((selector) =>
-    $(selector).addEventListener("change", () => loadGraph()));
+  ["#filter-document", "#filter-type", "#filter-status", "#filter-weight", "#filter-limit"].forEach((selector) =>
+    $(selector).addEventListener("change", () => (vizMode() === "graphify" ? GraphifyView.refresh() : loadGraph())));
+  $("#viz-mode").addEventListener("change", applyViz);
+  try { const saved = localStorage.getItem("km-viz"); if (saved) $("#viz-mode").value = saved; } catch (e) { /* none */ }
+  applyViz();
   $("#filter-source").addEventListener("change", () => {
     $("#filter-type").innerHTML = `<option value="">All types</option>`;   // each graph has its own types
     $("#type-legend").innerHTML = "";
     $("#panel").innerHTML = `<p class="muted">Click a concept to see its evidence, relationships and claims.</p>`;
-    loadGraph().catch((e) => { $("#graph-info").textContent = `Could not load the graph: ${e.message}`; });
+    if (vizMode() === "graphify") GraphifyView.refresh(); else loadGraph();
   });
 }
 
@@ -484,6 +512,8 @@ document.addEventListener("click", (event) => {
   const chip = event.target.closest("[data-concept]");
   if (chip) {
     const wanted = chip.dataset.concept.startsWith("kg_concept") ? "concept_first" : "gliner";
+    const onMap = !$("#screen-map").hidden && vizMode() === "cytoscape" && cy && graphSource() === wanted && cy.nodes().length;
+    if (onMap) { Explorer.focusNode(chip.dataset.concept); return; }   // keep what the user has expanded
     if (graphSource() !== wanted) { $("#filter-source").value = wanted; $("#filter-type").innerHTML = `<option value="">All types</option>`; }
     location.hash = "#map";
     showScreen("map");
@@ -508,11 +538,13 @@ function projectNotice(message, isError = false) {
 }
 
 function renderProjects() {
-  const select = $("#project-select");
-  select.innerHTML = projectsCache.map((project) =>
+  const options = projectsCache.map((project) =>
     `<option value="${escapeHtml(project.id)}">${escapeHtml(project.name)} (${project.documents})</option>`).join("");
   if (!projectsCache.some((project) => project.id === currentProject)) currentProject = "default";
-  select.value = currentProject;
+  for (const select of [$("#project-select"), $("#map-project-select")]) {   // sidebar and map toolbar
+    select.innerHTML = options;
+    select.value = currentProject;
+  }
   const current = projectsCache.find((project) => project.id === currentProject);
   $("#project-delete").disabled = !current || current.is_default;
 }
@@ -543,7 +575,8 @@ function switchProject(projectId) {
   $("#concept-search").value = "";
   loadDocuments();
   loadStats();
-  if (!$("#screen-map").hidden && cy) loadGraph().catch(() => {});
+  if (!$("#screen-map").hidden && vizMode() === "graphify") GraphifyView.refresh();
+  else if (!$("#screen-map").hidden && cy) loadGraph();
   if (!$("#screen-overview").hidden) Sphere.loadOverview();
   if (!$("#screen-review").hidden) Sphere.loadReview();
 }
@@ -610,11 +643,13 @@ function setupProjects() {
   });
 }
 
+GraphView.applyTheme();                  // light, dark or the system's theme, for every screen
 setupProjects();
 setupDocuments();
 setupMap();
 setupAsk();
 Sphere.setup();
+GraphifyView.setup();
 loadProjects();
 loadDocuments();
 loadStats();

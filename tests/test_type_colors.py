@@ -64,9 +64,10 @@ def test_no_component_defines_its_own_type_colours() -> None:
             continue
         text = path.read_text(encoding="utf-8").lower()
         assert not hexes & set(re.findall(r"#[0-9a-f]{6}", text)), path.name
-    app = (WEB / "app.js").read_text(encoding="utf-8")
+    # the map's nodes and legend are drawn by explorer.js (since the progressive explorer), the rest by app.js
+    app = (WEB / "app.js").read_text(encoding="utf-8") + (WEB / "explorer.js").read_text(encoding="utf-8")
     assert "PALETTE" not in app and "Math.random" not in app
-    for use in ("Types.style(el.data.type)", "Types.paintSelect", "Types.legend", "Types.badge", "Types.dot"):
+    for use in ("Types.style(node.type)", "Types.paintSelect", "Types.legend", "Types.badge", "Types.dot"):
         assert use in app, use
     page = (WEB / "index.html").read_text(encoding="utf-8")
     assert page.index("/static/types.js") < page.index("/static/app.js") and 'id="type-legend"' in page

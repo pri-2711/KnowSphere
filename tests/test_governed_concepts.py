@@ -15,6 +15,7 @@ from src.knowledge_extraction.relationships import store_relationships
 from src.knowledge_repository.kg_store import CONCEPTS, RELATIONSHIPS
 from src.orchestration.kg_pipeline import KGPipeline
 from src.orchestration.services import KnowledgeApplication, NotFound
+from src.contracts.ids import scoped_id
 from src.textutil import concept_key
 
 
@@ -38,7 +39,7 @@ def _mention(name, form, unit, document, page, count, label="organization"):
             "label_scores": [[label, 0.9]], "count": count, "sentences": [[0, 40]]}
 
 
-def test_extracted_mentions_graph_merges_nasa_into_its_full_form(store) -> None:
+def test_extracted_mentions_graph_merges_the_full_form_into_nasa(store) -> None:
     insert_corpus(store, PAGES)
     mentions = store.database["concept_mentions"]
     mentions.insert_many([
@@ -50,12 +51,12 @@ def test_extracted_mentions_graph_merges_nasa_into_its_full_form(store) -> None:
     summary = merge_concepts(store, None)
     assert summary["merges"].get("abbreviation_defined") == 1
     nodes = {c["canonical_name"]: c for c in store.concepts.find()}
-    assert {name.lower() for name in nodes} == {FULL.lower(), "life support systems"}   # one agency node, not two
-    agency = nodes[FULL]
-    assert "NASA" in agency["aliases"] and agency["mention_count"] == 9      # every mention kept
+    assert {name.lower() for name in nodes} == {"nasa", "life support systems"}   # one agency node, not two
+    agency = nodes["NASA"]
+    assert FULL in agency["aliases"] and agency["mention_count"] == 9        # every mention kept
     assert agency["document_ids"] == ["doc-m", "doc-n"]
-    alias = store.database["concept_aliases"].find_one({"key": "nasa"})
-    assert alias["concept_id"] == agency["_id"]                                # the abbreviation finds the node
+    for key in ("nasa", concept_key(FULL)):                                   # both names find the one node
+        assert store.database["concept_aliases"].find_one({"key": key})["concept_id"] == agency["_id"]
     store_relationships(store)
     ids = {c["_id"] for c in store.concepts.find()}
     for edge in store.database["relationships"].find():
@@ -88,10 +89,10 @@ def governed(store, metadata):
 def test_governed_graph_has_one_canonical_node_with_aliases_evidence_and_relationships(governed, store) -> None:
     app, model = governed
     nodes = {c["canonical_name"]: c for c in store.database[CONCEPTS].find()}
-    assert "NASA" not in nodes and FULL in nodes                               # merged, not relabelled
-    agency = nodes[FULL]
-    assert agency["aliases"] == ["NASA"] and agency["document_ids"] == ["doc-m", "doc-n"]
-    assert agency["merged_from"] == [{"key": "nasa", "name": "NASA", "rule": "abbreviation_defined"}]
+    assert FULL not in nodes and "NASA" in nodes                               # merged, not relabelled
+    agency = nodes["NASA"]
+    assert agency["aliases"] == [FULL] and agency["document_ids"] == ["doc-m", "doc-n"]
+    assert agency["merged_from"] == [{"key": concept_key(FULL), "name": FULL, "rule": "abbreviation_defined"}]
     assert {(m["document_id"], m["page_number"], m["evidence"]["quote"], m["method"], m["model"])
             for m in agency["mentions"]} == {
         ("doc-n", 1, "The National Aeronautics and Space Administration (NASA) funds research", "llm", "scripted-fixture"),
@@ -109,9 +110,9 @@ def test_governed_graph_has_one_canonical_node_with_aliases_evidence_and_relatio
 
 def test_concept_detail_by_canonical_id_shows_names_documents_and_merge_history(governed, store) -> None:
     app, _ = governed
-    agency = store.database[CONCEPTS].find_one({"canonical_name": FULL})
+    agency = store.database[CONCEPTS].find_one({"canonical_name": "NASA"})
     detail = app.concept_knowledge("default", agency["_id"], "concept_first")
-    assert detail["name"] == FULL and detail["type"] == "entity" and detail["aliases"] == ["NASA"]
+    assert detail["name"] == "NASA" and detail["type"] == "entity" and detail["aliases"] == [FULL]
     assert {n["name"] for n in detail["original_names"]} == {"NASA", FULL}
     assert [(d["document_id"], d["pages"]) for d in detail["documents_detail"]] == [("doc-m", [1]), ("doc-n", [1])]
     assert detail["merge_history"][0]["rule"] == "abbreviation_defined"
@@ -125,22 +126,95 @@ def test_concept_detail_by_canonical_id_shows_names_documents_and_merge_history(
 
 def test_a_reviewer_can_keep_the_abbreviation_apart_and_revert_it(governed, store) -> None:
     app, _ = governed
-    agency = store.database[CONCEPTS].find_one({"canonical_name": FULL})
-    decision = app.review_merge("default", agency["_id"], "NASA", "different", "ana", "here NASA means a program")
+    agency = store.database[CONCEPTS].find_one({"canonical_name": "NASA"})
+    decision = app.review_merge("default", agency["_id"], FULL, "different", "ana", "here NASA means a program")
     assert {c["canonical_name"] for c in store.database[CONCEPTS].find()} >= {FULL, "NASA"}
     app.revert_merge("default", decision["decision"]["_id"], "ana")
-    assert "NASA" not in {c["canonical_name"] for c in store.database[CONCEPTS].find()}
+    assert FULL not in {c["canonical_name"] for c in store.database[CONCEPTS].find()}
 
 
 def test_api_serves_the_canonical_record_and_keeps_the_two_graphs_apart(governed, store, metadata) -> None:
-    agency = store.database[CONCEPTS].find_one({"canonical_name": FULL})
+    agency = store.database[CONCEPTS].find_one({"canonical_name": "NASA"})
     with TestClient(create_app(store=store, metadata=metadata, pipeline_factory=lambda: None,
                                watch_folder=None)) as client:
         governed_map = client.get("/api/graph", params={"source": "concept_first"}).json()
         labels = [e["data"]["label"] for e in governed_map["elements"] if "label" in e["data"]]
-        assert FULL in labels and "NASA" not in labels
+        assert labels.count("NASA") == 1 and FULL not in labels
         detail = client.get(f"/api/knowledge/concepts/{agency['_id']}", params={"source": "concept_first"}).json()
-        assert detail["name"] == FULL and detail["merge_history"]
-        assert client.get("/api/knowledge/concepts/kg_concept:nasa", params={"source": "concept_first"}).status_code == 404
+        assert detail["name"] == "NASA" and detail["merge_history"]
+        old_full_form_id = scoped_id("kg_concept", "default", concept_key(FULL))
+        assert client.get(f"/api/knowledge/concepts/{old_full_form_id}",
+                          params={"source": "concept_first"}).status_code == 404
         extracted = client.get("/api/graph", params={"source": "gliner"}).json()
         assert extracted["source"] == "gliner" and extracted["total_nodes"] == 0   # no GLiNER run here: separate graph
+
+
+def _candidates(*names_counts):
+    from src.knowledge_extraction.merging import Candidate
+    result = {}
+    for name, count in names_counts:
+        candidate = Candidate(name, count=count)
+        candidate.labels["organization"] = 1.0
+        candidate.forms[name] = count
+        result[name] = candidate
+    return result
+
+
+def test_spelling_variants_of_the_full_form_stay_with_the_abbreviation() -> None:
+    """Found on the real data: an OCR variant joined the full form, then fell off when NASA became the root."""
+    candidates = _candidates(("nasa", 607), (FULL.lower(), 150), ("national aeronaturics and space administration", 3))
+    definitions = defined_abbreviations([f"The {FULL} (NASA) leads."])
+    clusters, _ = cluster_candidates(candidates, None, definitions)
+    assert clusters == [["nasa", FULL.lower(), "national aeronaturics and space administration"]]
+
+
+def test_without_the_embedding_model_its_earlier_merges_are_reused_not_undone() -> None:
+    candidates = _candidates(("essex corporation", 5), ("essex corp", 3), ("system", 9), ("system test", 4))
+    assert sorted(map(sorted, cluster_candidates(candidates, None)[0])) == [
+        ["essex corp"], ["essex corporation"], ["system"], ["system test"]]          # no model, no history
+    clusters, log = cluster_candidates(candidates, None, None,
+                                       [("essex corporation", "essex corp"), ("system", "system test")])
+    assert sorted(map(sorted, clusters)) == [["essex corp", "essex corporation"], ["system"], ["system test"]]
+    assert {(e["decision"], e["reason"]) for e in log if e["rule"] == "embedding_previous"} == {
+        ("merged", ""), ("rejected", "one name is a sub-phrase of the other")}       # guards still apply
+
+
+# ---------------------------------------------------------------- progressive exploration API (the map)
+def test_graph_view_and_expand_use_canonical_ids_filters_and_bounded_steps(governed, store, metadata) -> None:
+    app, _ = governed
+    nasa = store.database[CONCEPTS].find_one({"canonical_name": "NASA"})["_id"]
+    with TestClient(create_app(store=store, metadata=metadata, pipeline_factory=lambda: None,
+                               watch_folder=None)) as client:
+        view = client.get("/api/knowledge/graph/view", params={"source": "concept_first"}).json()
+        assert {n["label"] for n in view["nodes"]} == {"NASA", "Oxygen source", "Life support system"}
+        assert {n["id"] for n in view["nodes"]} == {c["_id"] for c in store.database[CONCEPTS].find()}
+        assert len(view["edges"]) == 2 and all(e["label"] in ("defines", "related to") for e in view["edges"])
+        assert view["total_nodes"] == 3 and set(view["statuses"]) <= {"verified", "corroborated"}
+        one = client.get("/api/knowledge/graph/view", params={"source": "concept_first", "limit": 1}).json()
+        assert [n["label"] for n in one["nodes"]] == ["NASA"] and one["edges"] == []     # most connected first
+        typed = client.get("/api/knowledge/graph/view", params={"source": "concept_first", "type": "artifact"}).json()
+        assert {n["label"] for n in typed["nodes"]} == {"Oxygen source", "Life support system"}
+        assert typed["matching_nodes"] == 2
+        accepted = client.get("/api/knowledge/graph/view",
+                              params={"source": "concept_first", "status": "verified,corroborated"}).json()
+        none = client.get("/api/knowledge/graph/view", params={"source": "concept_first", "status": "needs_review"}).json()
+        assert len(accepted["nodes"]) == 3 and none["nodes"] == []
+
+        step = client.post("/api/knowledge/graph/expand", json={"concepts": [nasa], "source": "concept_first",
+                                                                "limit": 1}).json()
+        assert len(step["nodes"]) == 1 and step["more"] == 1 and step["start"][0]["id"] == nasa
+        rest = client.post("/api/knowledge/graph/expand", json={
+            "concepts": [nasa], "source": "concept_first", "visible": [nasa, step["nodes"][0]["id"]]}).json()
+        assert len(rest["nodes"]) == 1 and rest["more"] == 0                        # visible ones are not repeated
+        assert {e["source"] for e in rest["edges"]} == {nasa}                          # edges to what is shown
+        oxygen = next(n["id"] for n in view["nodes"] if n["label"] == "Oxygen source")
+        two = client.post("/api/knowledge/graph/expand", json={"concepts": [oxygen], "source": "concept_first",
+                                                               "hops": 2}).json()
+        assert {(n["label"], n["distance"]) for n in two["nodes"]} == {("NASA", 1), ("Life support system", 2)}
+        assert client.post("/api/knowledge/graph/expand", json={"concepts": ["kg_concept:nope"],
+                                                                "source": "concept_first"}).status_code == 404
+        other = app.create_project("Other")["id"]
+        assert client.post(f"/api/knowledge/graph/expand?project={other}",
+                           json={"concepts": [nasa], "source": "concept_first"}).status_code == 404   # isolation
+        assert client.get("/api/knowledge/graph/view", params={"source": "concept_first", "project": other}
+                          ).json()["total_nodes"] == 0

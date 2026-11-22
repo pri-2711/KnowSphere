@@ -22,14 +22,15 @@ from src.textutil import concept_key
 Sampler = Callable[[], float | None]
 
 
-def process_rss_mb(name: str = "ollama") -> Sampler:
-    """Resident memory (MB) of all processes whose name starts with ``name``; None when none runs."""
+def process_rss_mb(names: tuple[str, ...] = ("ollama", "llama-server")) -> Sampler:
+    """Resident memory (MB) of the model server's processes; None when none runs. Ollama 0.40+ holds the model
+    in a separate ``llama-server`` process, which is the one that matters on a 16 GB machine."""
     import psutil
 
     def sample() -> float | None:
         total = 0
         for process in psutil.process_iter(["name", "memory_info"]):
-            if (process.info.get("name") or "").lower().startswith(name) and process.info.get("memory_info"):
+            if (process.info.get("name") or "").lower().startswith(names) and process.info.get("memory_info"):
                 total += process.info["memory_info"].rss
         return round(total / 2**20, 1) if total else None
     return sample

@@ -115,18 +115,24 @@ def _names(store) -> set[str]:
 
 
 def test_reviewer_split_and_merge_are_reversible_and_recorded(app, store) -> None:
-    assert _names(store) == {"Model-Based Systems Engineering", "Requirements engineering"}   # alias merge
-    mbse = store.database[CONCEPTS].find_one({"canonical_name": "Model-Based Systems Engineering"})
-    split = app.review_merge("default", mbse["_id"], "MBSE", "different", "ana", "MBSE here means the tool suite")
+    # the text defines "Model-Based Systems Engineering (MBSE)": one concept, the abbreviation canonical
+    assert _names(store) == {"MBSE", "Requirements engineering"}
+    mbse = store.database[CONCEPTS].find_one({"canonical_name": "MBSE"})
+    assert mbse["aliases"] == ["Model-Based Systems Engineering"]
+    split = app.review_merge("default", mbse["_id"], "Model-Based Systems Engineering", "different", "ana",
+                             "MBSE here means the tool suite")
     assert _names(store) == {"Model-Based Systems Engineering", "MBSE", "Requirements engineering"}
     assert app.merge_decisions("default")[0]["decision"] == "different"
     app.revert_merge("default", split["decision"]["_id"], "ana")
-    assert _names(store) == {"Model-Based Systems Engineering", "Requirements engineering"}   # automatic again
+    assert _names(store) == {"MBSE", "Requirements engineering"}   # automatic again
 
     requirements = store.database[CONCEPTS].find_one({"canonical_name": "Requirements engineering"})
     joined = app.review_merge("default", mbse["_id"], requirements["_id"], "same", "ben")
-    merged = store.database[CONCEPTS].find_one({"aliases": "Requirements engineering"})
-    assert len(_names(store)) == 1 and merged["document_ids"] == ["doc-1", "doc-2"]
+    assert len(_names(store)) == 1                                       # one concept holds all three names
+    merged = store.database[CONCEPTS].find_one()
+    assert {merged["canonical_name"], *merged["aliases"]} >= {"MBSE", "Model-Based Systems Engineering",
+                                                               "Requirements engineering"}
+    assert merged["document_ids"] == ["doc-1", "doc-2"]
     assert {m["evidence"]["quote"] for m in merged["mentions"]} >= {"Requirements engineering defines what the system must do"}
     app.revert_merge("default", joined["decision"]["_id"], "ben")
     assert len(_names(store)) == 2

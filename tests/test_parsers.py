@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import fitz
+import pymupdf as fitz  # PyMuPDF (the `fitz` module name is deprecated)
 import pytest
 
 from src.contracts.interfaces import DocumentParser

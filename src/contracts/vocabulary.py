@@ -4,6 +4,8 @@ shape of local (per-chunk) candidates. Independent of any model, parser or datab
 
 from __future__ import annotations
 
+import re
+
 from typing import Any, Literal, Mapping, TypedDict
 
 CONCEPT_TYPES = ("concept", "method", "process", "principle", "entity", "artifact", "standard")
@@ -98,3 +100,19 @@ def chunk_offset_to_page(chunk: Mapping[str, Any], start: int, end: int) -> dict
             return {"content_unit_id": span["content_unit_id"], "page_number": span["page_number"],
                     "page_start": offset, "page_end": page_end}
     return None
+
+
+_CONNECTORS = frozenset({"and", "of", "the", "for", "in", "on", "to", "a", "an", "with", "by"})
+
+
+def is_initialism(short: str, long: str) -> bool:
+    """True when ``short`` is the initials of ``long`` (with or without connecting words)."""
+    if not looks_like_abbreviation(short):
+        return False
+    letters = re.sub(r"[^A-Za-z0-9]", "", short).upper()
+    words = re.findall(r"[A-Za-z0-9]+", long)
+    if len(letters) < 2 or len(words) < 2:
+        return False
+    every = "".join(word[0] for word in words).upper()
+    content = "".join(word[0] for word in words if word.lower() not in _CONNECTORS).upper()
+    return letters in (every, content)

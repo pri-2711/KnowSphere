@@ -9,7 +9,12 @@ const Sphere = (() => {
   const status = (value) =>
     `<span class="chip status-chip status-${escapeHtml(value || "unvalidated")}">${escapeHtml(STATUS_LABEL[value] || value || "unvalidated")}</span>`;
 
-  const evidenceLabel = (e) => `${e.document_id.slice(0, 12)}… p. ${e.page_number ?? "?"}`;
+  // "Document title, p. N" from the documents of the project (the ID only when the document is not listed).
+  function evidenceLabel(e) {
+    const doc = (typeof documentsCache !== "undefined" ? documentsCache : []).find((d) => d.id === e.document_id);
+    const name = doc ? (doc.title || doc.filename) : `${String(e.document_id).slice(0, 12)}…`;
+    return `${name}, p. ${e.page_number ?? "?"}`;
+  }
 
   function evidenceList(items) {
     if (!items || !items.length) return `<p class="muted small">No evidence quote.</p>`;
@@ -118,24 +123,35 @@ const Sphere = (() => {
 
   function renderKnowledgeConcept(c) {
     const aliases = c.aliases.length ? `<div class="chips">${c.aliases.map((a) => `<span class="chip">${escapeHtml(a)}</span>`).join("")}</div>` : `<p class="muted">None</p>`;
-    const edges = c.relationships.length ? `<ul class="list">${c.relationships.map((e) => {
-      const other = e.source === c.id ? e.target : e.source;
-      const otherName = e.source === c.id ? e.target_name : e.source_name;
-      const direction = e.source === c.id ? "" : "(inverse) ";
+    // A relationship read from this concept: outgoing "this -> defines -> other", incoming "other -> defines -> this".
+    const row = (e, outgoing) => {
+      const other = outgoing ? e.target : e.source;
+      const otherName = outgoing ? e.target_name : e.source_name;
       const ev = e.evidence[0];
-      return `<li><span class="relation">${direction}${escapeHtml(e.type)}</span>
-        <button type="button" class="chip" data-concept="${escapeHtml(other)}">${escapeHtml(otherName || other)}</button> ${status(e.status)}
+      const symmetric = e.type === "related_to";
+      return `<li><div class="related-row"><span class="relation">${outgoing || symmetric ? "" : "is "}${escapeHtml(e.type)}${outgoing || symmetric ? "" : " by"}</span>
+        <button type="button" class="chip" data-concept="${escapeHtml(other)}">${escapeHtml(otherName || other)}</button> ${status(e.status)}</div>
         ${ev ? `<p class="quote small">${escapeHtml(ev.quote)}</p>${citationButton(evidenceLabel(ev), ev.content_unit_id, ev.quote)}` : ""}</li>`;
-    }).join("")}</ul>` : `<p class="muted">None</p>`;
-    return `<h2>${escapeHtml(c.name)}</h2>${Types.badge(c.type)} ${status(c.status)}
+    };
+    const outgoing = c.relationships.filter((e) => e.source === c.id);
+    const incoming = c.relationships.filter((e) => e.source !== c.id);
+    const list = (items, out) => (items.length ? `<ul class="list">${items.map((e) => row(e, out)).join("")}</ul>` : `<p class="muted small">None</p>`);
+    const related = [...new Map(c.relationships.map((e) => {
+      const id = e.source === c.id ? e.target : e.source;
+      return [id, e.source === c.id ? e.target_name : e.source_name];
+    })).entries()];
+    return `<p class="eyebrow">Concept</p><h2>${escapeHtml(c.name)}</h2>${Types.badge(c.type)} ${status(c.status)}
       <span class="muted small"> ${c.documents.length} document(s), ${c.degree} connection(s)</span>
       <h3>Description</h3>${c.description ? `<p>${escapeHtml(c.description)}</p><p class="muted small">Written by the extraction model from the quoted evidence.</p>` : '<p class="muted">No description available.</p>'}
       <h3>Aliases</h3>${aliases}
-      ${resolutionSection(c)}
-      ${documentsSection(c)}
+      <h3>Related concepts (${related.length})</h3>${related.length ? `<div class="chips">${related.map(([id, name]) =>
+        `<button type="button" class="chip" data-concept="${escapeHtml(id)}">${escapeHtml(name || id)}</button>`).join("")}</div>` : '<p class="muted small">None</p>'}
+      <h3>Outgoing relationships (${outgoing.length})</h3>${list(outgoing, true)}
+      <h3>Incoming relationships (${incoming.length})</h3>${list(incoming, false)}
       <h3>Claims</h3>${claimGroups(c.claims)}
-      <h3>Relationships (${c.relationships.length})</h3>${edges}
-      <h3>Evidence</h3>${evidenceList(c.evidence)}`;
+      ${documentsSection(c)}
+      <h3>Supporting evidence (${c.evidence.length})</h3>${evidenceList(c.evidence)}
+      ${resolutionSection(c)}`;
   }
 
   // ---------------------------------------------------------------- overview
@@ -250,5 +266,5 @@ const Sphere = (() => {
     $("#refresh-overview").addEventListener("click", loadOverview);
   }
 
-  return { setup, loadOverview, loadReview, renderResearch, renderHybrid, renderKnowledgeConcept };
+  return { setup, loadOverview, loadReview, renderResearch, renderHybrid, renderKnowledgeConcept, status, evidenceList };
 })();

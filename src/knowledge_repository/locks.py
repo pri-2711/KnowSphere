@@ -2,7 +2,8 @@
 
 A lock is a record in ``project_locks`` keyed by the project ID (MongoDB guarantees one record per
 key, so two processes cannot both insert it). It names the operation and owner and expires after
-``ttl`` seconds, so a crashed process cannot block a project for ever. The same thread may take a
+``ttl`` seconds, so a crashed process cannot block a project for ever; a lock whose owner process is gone
+(same host, process no longer running) is taken over at once. The same thread may take a
 lock it already holds (an ingest that then rebuilds), other threads and processes get
 ``ProjectBusy``.
 """
@@ -50,8 +51,11 @@ class ProjectLocks:
         try:
             self.collection.insert_one(record)
         except DuplicateKeyError:
-            taken = self.collection.find_one_and_replace(
-                {"_id": project_id, "expires_at": {"$lt": now}}, record)   # only an expired lock is taken over
+            current = self.collection.find_one({"_id": project_id}) or {}
+            if self._owner_gone(current.get("owner")):
+                taken = self.collection.find_one_and_replace({"_id": project_id, "token": current.get("token")}, record)
+            else:                                                       # only an expired lock is taken over
+                taken = self.collection.find_one_and_replace({"_id": project_id, "expires_at": {"$lt": now}}, record)
             if taken is None:
                 current = self.collection.find_one({"_id": project_id}) or {}
                 raise ProjectBusy(f"Project '{project_id}' is busy: {current.get('operation', 'another operation')} "
@@ -62,6 +66,24 @@ class ProjectLocks:
         finally:
             mine.pop(project_id, None)
             self.collection.delete_one({"_id": project_id, "token": token})
+
+    def _owner_gone(self, owner: str | None) -> bool:
+        """True when the lock was taken on this host by a process that no longer runs (killed, crashed)."""
+        host, _, pid = (owner or "").rpartition(":")
+        if host != socket.gethostname() or not pid.isdigit() or int(pid) == os.getpid():
+            return False
+        try:
+            import psutil
+            return not psutil.pid_exists(int(pid))
+        except ImportError:
+            return False
+
+    def touch(self, project_id: str) -> None:
+        """Extend a lock this thread holds (long runs call it as they make progress)."""
+        token = self._mine().get(project_id)
+        if token:
+            self.collection.update_one({"_id": project_id, "token": token},
+                                       {"$set": {"expires_at": datetime.now(timezone.utc) + self.ttl}})
 
     def current(self, project_id: str) -> dict[str, Any] | None:
         record = self.collection.find_one({"_id": project_id})

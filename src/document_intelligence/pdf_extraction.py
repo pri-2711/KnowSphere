@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 try:
-    import fitz  # PyMuPDF
+    import pymupdf as fitz  # PyMuPDF (the `fitz` module name is deprecated)
 except ImportError:  # pragma: no cover - reported at runtime
     fitz = None
 

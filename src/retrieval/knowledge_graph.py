@@ -208,6 +208,114 @@ class GovernedGraph:
                 "total_nodes": len(self.concepts), "total_edges": len(self.relationships),
                 "types": sorted({c.concept_type for c in self.concepts.values()})}
 
+    # ------------------------------------------------------------ progressive exploration (the map)
+    def _rank(self) -> dict[str, float]:
+        if not hasattr(self, "_rank_cache"):
+            self._rank_cache = nx.degree_centrality(self.undirected) if len(self.undirected) > 1 else {}
+        return self._rank_cache
+
+    def _keep(self, concept: Concept, document_id: str | None, concept_type: str | None,
+              statuses: set[str] | None) -> bool:
+        return ((document_id is None or document_id in concept.document_ids)
+                and (concept_type is None or concept.concept_type == concept_type)
+                and (not statuses or concept.status.value in statuses))
+
+    def node(self, concept_id: str) -> dict[str, Any]:
+        """A map node: identity is the canonical concept ID; the label is only for display."""
+        concept = self.concepts[concept_id]
+        return {"id": concept.id, "label": concept.name, "type": concept.concept_type, "status": concept.status.value,
+                "standing": self.standing(concept), "degree": self.undirected.degree(concept.id),
+                "rank": round(self._rank().get(concept.id, 0.0), 6), "evidence": len(concept.evidence),
+                "documents": len(concept.document_ids), "aliases": concept.aliases[:6]}
+
+    def link(self, relationship: Relationship) -> dict[str, Any]:
+        return {"id": relationship.id, "source": relationship.source_id, "target": relationship.target_id,
+                "relation": relationship.relation_type, "label": relationship.relation_type.replace("_", " "),
+                "weight": float(len(relationship.evidence)), "status": relationship.status.value,
+                "method": relationship.provenance[0].method if relationship.provenance else None}
+
+    def _edges_among(self, ids: set[str], min_weight: float = 0.0) -> list[dict[str, Any]]:
+        return [self.link(r) for r in self.relationships.values()
+                if r.source_id in ids and r.target_id in ids and len(r.evidence) >= min_weight]
+
+    def view(self, document_id: str | None = None, concept_type: str | None = None,
+             statuses: set[str] | None = None, min_weight: float = 0.0, limit: int = 150) -> dict[str, Any]:
+        """The starting view: the most connected concepts that pass the filters, and the edges among them."""
+        rank = self._rank()
+        kept = [c for c in self.concepts.values() if self._keep(c, document_id, concept_type, statuses)]
+        kept.sort(key=lambda c: (-rank.get(c.id, 0.0), -len(c.evidence), c.id))
+        ids = {c.id for c in kept[:limit]}
+        return {**self._totals(len(kept)), "nodes": [self.node(c) for c in sorted(ids)],
+                "edges": self._edges_among(ids, min_weight)}
+
+    def expand(self, concept_ids: Iterable[str], hops: int = 1, document_id: str | None = None,
+               concept_type: str | None = None, statuses: set[str] | None = None,
+               visible: Iterable[str] = (), limit: int = 40) -> dict[str, Any]:
+        """Neighbours of the given concepts up to ``hops`` levels (nearest and most connected first, at most
+        ``limit`` new ones), and every edge between them and what is already visible."""
+        start = [c for c in concept_ids if c in self.concepts]
+        seen = set(visible) | set(start)
+        distance: dict[str, int] = {}
+        frontier = start
+        for depth in range(1, hops + 1):
+            following = []
+            for node in frontier:
+                neighbours = sorted(self.undirected.neighbors(node), key=lambda n: (-self.undirected.degree(n), n))
+                for neighbour in neighbours:
+                    if neighbour in distance or neighbour in start:
+                        continue
+                    if not self._keep(self.concepts[neighbour], document_id, concept_type, statuses):
+                        continue
+                    distance[neighbour] = depth
+                    following.append(neighbour)
+            frontier = following
+        fresh = [n for n in sorted(distance, key=lambda n: (distance[n], -self.undirected.degree(n), n))
+                 if n not in seen]
+        added = fresh[:limit]
+        ids = seen | set(added)
+        edges = [self.link(r) for r in self.relationships.values()
+                 if (r.source_id in set(added) | set(start) or r.target_id in set(added) | set(start))
+                 and r.source_id in ids and r.target_id in ids]
+        return {**self._totals(), "nodes": [{**self.node(n), "distance": distance[n]} for n in added],
+                "start": [self.node(c) for c in start], "edges": edges,
+                "more": len(fresh) - len(added)}
+
+    def export(self, document_id: str | None = None, concept_type: str | None = None,
+               statuses: set[str] | None = None, quotes: int = 3) -> dict[str, Any]:
+        """The whole governed graph after filters, with provenance: one shared export for every visualisation.
+
+        Concepts keep their canonical ID, aliases, governance status, documents and pages, evidence quotes and
+        claims; relationships keep their type, status and evidence. Nothing is recomputed or re-resolved here:
+        it is exactly what the repository holds (rejected items are not in this graph at all).
+        """
+        kept = [c for c in self.concepts.values() if self._keep(c, document_id, concept_type, statuses)]
+        ids = {c.id for c in kept}
+        concepts = []
+        for concept in sorted(kept, key=lambda c: c.id):
+            pages: dict[str, set] = defaultdict(set)
+            for evidence in concept.evidence:
+                pages[evidence.source.document_id].add(evidence.source.page_number)
+            concepts.append({
+                **self.node(concept.id), "description": concept.description,
+                "aliases": concept.aliases, "uncertainty": concept.uncertainty,
+                "pages": {doc: sorted(p for p in found if p is not None) for doc, found in sorted(pages.items())},
+                "evidence": [evidence_payload(e) for e in concept.evidence[:quotes]],
+                "claims": [self.claim(self.claims[c]) for c in self.claims_by_concept.get(concept.id, [])],
+            })
+        relationships = [{**self.link(r), "evidence": [evidence_payload(e) for e in r.evidence[:quotes]]}
+                         for r in sorted(self.relationships.values(), key=lambda r: r.id)
+                         if r.source_id in ids and r.target_id in ids]
+        return {**self._totals(len(kept)), "project_id": self.project_id, "concepts": concepts,
+                "relationships": relationships}
+
+    def _totals(self, matching: int | None = None) -> dict[str, Any]:
+        statuses: dict[str, int] = defaultdict(int)
+        for concept in self.concepts.values():
+            statuses[concept.status.value] += 1
+        return {"source": self.source, "total_nodes": len(self.concepts), "total_edges": len(self.relationships),
+                "matching_nodes": matching if matching is not None else len(self.concepts),
+                "types": sorted({c.concept_type for c in self.concepts.values()}), "statuses": dict(statuses)}
+
     def all_conflicts(self) -> list[dict[str, Any]]:
         rows = []
         for item_id, descriptions in sorted(self.conflicts.items()):

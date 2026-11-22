@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz  # PyMuPDF (the `fitz` module name is deprecated)
 
 from src.document_intelligence.images import extract_images
 from src.knowledge_extraction.image_links import link_images_to_concepts

@@ -6,12 +6,15 @@ Rules, applied in this order:
 1b. defined abbreviation: the project's own text defines the abbreviation
    ("National Aeronautics and Space Administration (NASA)" or "NASA (National
    Aeronautics and Space Administration)") and its letters are the initials of the
-   full form. The full form becomes the canonical name, the abbreviation an alias.
+   full form. The abbreviation becomes the canonical name, the full form an alias.
    An abbreviation defined with two different full forms in one project is
    ambiguous and merges nothing. General rule, no list of terms, no model;
 2. fuzzy string similarity (rapidfuzz ratio) at or above ``FUZZY_THRESHOLD``;
 3. embedding cosine similarity (fastembed, bge-small) at or above
-   ``EMBEDDING_THRESHOLD``.
+   ``EMBEDDING_THRESHOLD``. Without an embedder (the model is not available), the
+   embedding merges of the stored graph are reused when both names still exist and
+   the pair still passes the embedding guards (``embedding_previous``), so a rebuild
+   without the model does not undo them.
 Rules 2 and 3 are blocked when the concept types are incompatible, the names
 contain different numbers, one name negates the other ("non-functional"), one
 name is a strict sub-phrase of the other ("design review" vs "preliminary design
@@ -175,18 +178,27 @@ class _UnionFind:
         self.parent[drop] = keep
         return keep
 
+    def make_root(self, index: int) -> None:
+        """Make ``index`` the canonical member of the cluster it is already in."""
+        root = self.find(index)
+        if root != index:
+            self.parent[index] = index
+            self.parent[root] = index
+
 
 _CONNECTORS = frozenset({"and", "of", "the", "for", "in", "on", "to", "a", "an", "with", "by", "&"})
 _PARENS = re.compile(r"\(\s*([^()\n]{1,80}?)\s*\)")
-_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9&\-]*")
+_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9&\-]*|&")
 
 
-def defined_abbreviations(texts: Iterable[str]) -> dict[str, dict[str, str]]:
+def defined_abbreviations(texts: Iterable[str], key: Any = None) -> dict[str, dict[str, str]]:
     """Abbreviations the text defines: abbreviation key -> {full form key: defining quote}.
 
     "Full Form (ABBR)": the shortest run of words before the parenthesis whose initials are ABBR.
     "ABBR (Full Form)": the words in the parenthesis are the full form of the token before it.
+    ``key`` turns names into keys (default ``concept_key``; the concept-first graph passes ``name_key``).
     """
+    key = key or concept_key
     found: dict[str, dict[str, str]] = defaultdict(dict)
     for text in texts:
         for match in _PARENS.finditer(text or ""):
@@ -200,11 +212,11 @@ def defined_abbreviations(texts: Iterable[str]) -> dict[str, dict[str, str]]:
                         continue
                     if is_initialism(inside, " ".join(phrase)):
                         quote = f"{' '.join(phrase)} ({inside})"
-                        found[concept_key(inside)].setdefault(concept_key(" ".join(phrase)), quote)
+                        found[key(inside)].setdefault(key(" ".join(phrase)), quote)
                         break
             elif words and looks_like_abbreviation(words[-1]) and len(inside.split()) >= 2 \
                     and is_initialism(words[-1], inside):
-                found[concept_key(words[-1])].setdefault(concept_key(inside), f"{words[-1]} ({inside})")
+                found[key(words[-1])].setdefault(key(inside), f"{words[-1]} ({inside})")
     return dict(found)
 
 
@@ -250,6 +262,7 @@ def cluster_candidates(
     candidates: Mapping[str, Candidate],
     embedder: Embedder | None,
     definitions: Mapping[str, Mapping[str, str]] | None = None,
+    previous_pairs: Iterable[tuple[str, str]] = (),
 ) -> tuple[list[list[str]], list[dict[str, Any]]]:
     """Return clusters of names (canonical first) and the merge decision log.
 
@@ -272,6 +285,40 @@ def cluster_candidates(
             union.union(index_of[members[0]], index_of[other])
             record("merged", "alias_hash", 1.0, members[0], other, "same normalized key")
 
+    vectors: dict[str, Any] = {}
+    pairs: list[tuple[str, float, int, int]] = [("fuzzy", s, i, j) for s, i, j in _fuzzy_pairs(names)]
+    if embedder is not None and names:
+        embedded = embedder.embed(names)
+        vectors = {name: embedded[index] for index, name in enumerate(names)}
+        pairs += [("embedding", s, i, j) for s, i, j in _embedding_pairs(names, _Cached(embedded))]
+    if embedder is None:                         # reuse the model's earlier merges instead of undoing them
+        pairs += [("embedding_previous", 1.0, index_of[a], index_of[b]) for a, b in previous_pairs
+                  if a in index_of and b in index_of and a != b]
+    pairs.sort(key=lambda item: (item[0] != "fuzzy", -item[1], item[2], item[3]))
+
+    for rule, score, i, j in pairs:
+        root_i, root_j = union.find(i), union.find(j)
+        if root_i == root_j:
+            continue
+        a, b = candidates[names[i]], candidates[names[j]]
+        reason = block_reason(a, b, "embedding" if rule == "embedding_previous" else rule)
+        if reason is None:
+            canon_a, canon_b = candidates[names[root_i]], candidates[names[root_j]]
+            if (canon_a.name, canon_b.name) != (a.name, b.name) and rule != "embedding_previous":
+                chain_reason = block_reason(canon_a, canon_b, rule)
+                threshold = FUZZY_THRESHOLD if rule == "fuzzy" else EMBEDDING_THRESHOLD
+                if chain_reason is None and _pair_score(rule, canon_a.name, canon_b.name, vectors) < threshold:
+                    chain_reason = "canonical names are not similar enough"
+                if chain_reason:
+                    reason = f"cluster check: {chain_reason}"
+        if reason:
+            record("rejected", rule, score, a.name, b.name, reason)
+            continue
+        union.union(i, j)
+        record("merged", rule, score, a.name, b.name)
+
+    # Rule 1b runs after the spelling and embedding merges, so variants of the full form (OCR typos)
+    # have already joined it and the whole cluster joins the abbreviation.
     for short_key, full_forms in sorted((definitions or {}).items()):
         shorts = by_key.get(short_key, [])
         present = {key: quote for key, quote in full_forms.items() if by_key.get(key) and key != short_key}
@@ -287,37 +334,11 @@ def cluster_candidates(
         if _digits(short.name) != _digits(full.name) or _negates(short.words, full.words):
             record("rejected", "abbreviation_defined", 1.0, short.name, full.name, "numbers or negation differ")
             continue
-        union.union(index_of[short.name], index_of[full.name], keep=union.find(index_of[full.name]))
-        record("merged", "abbreviation_defined", 1.0, full.name, short.name, f"defined in the text: {quote}")
-
-    vectors: dict[str, Any] = {}
-    pairs: list[tuple[str, float, int, int]] = [("fuzzy", s, i, j) for s, i, j in _fuzzy_pairs(names)]
-    if embedder is not None and names:
-        embedded = embedder.embed(names)
-        vectors = {name: embedded[index] for index, name in enumerate(names)}
-        pairs += [("embedding", s, i, j) for s, i, j in _embedding_pairs(names, _Cached(embedded))]
-    pairs.sort(key=lambda item: (item[0] != "fuzzy", -item[1], item[2], item[3]))
-
-    for rule, score, i, j in pairs:
-        root_i, root_j = union.find(i), union.find(j)
-        if root_i == root_j:
-            continue
-        a, b = candidates[names[i]], candidates[names[j]]
-        reason = block_reason(a, b, rule)
-        if reason is None:
-            canon_a, canon_b = candidates[names[root_i]], candidates[names[root_j]]
-            if (canon_a.name, canon_b.name) != (a.name, b.name):
-                chain_reason = block_reason(canon_a, canon_b, rule)
-                threshold = FUZZY_THRESHOLD if rule == "fuzzy" else EMBEDDING_THRESHOLD
-                if chain_reason is None and _pair_score(rule, canon_a.name, canon_b.name, vectors) < threshold:
-                    chain_reason = "canonical names are not similar enough"
-                if chain_reason:
-                    reason = f"cluster check: {chain_reason}"
-        if reason:
-            record("rejected", rule, score, a.name, b.name, reason)
-            continue
-        union.union(i, j)
-        record("merged", rule, score, a.name, b.name)
+        if union.find(index_of[short.name]) == union.find(index_of[full.name]):
+            union.make_root(index_of[short.name])   # already joined by another rule: the abbreviation names it
+        else:
+            union.union(index_of[short.name], index_of[full.name], keep=union.find(index_of[short.name]))
+        record("merged", "abbreviation_defined", 1.0, short.name, full.name, f"defined in the text: {quote}")
 
     clusters: dict[int, list[str]] = defaultdict(list)
     for index, name in enumerate(names):
@@ -373,9 +394,10 @@ def build_nodes(
             for record in candidate.mentions:
                 unit = by_unit.setdefault(record["content_unit_id"], {
                     "document_id": record["document_id"], "content_unit_id": record["content_unit_id"],
-                    "page_number": record["page_number"], "count": 0, "spans": set(),
+                    "page_number": record["page_number"], "count": 0, "spans": set(), "names": set(),
                 })
                 unit["count"] += record["count"]
+                unit["names"].add(name)              # which of the merged names occur on this page
                 unit["spans"].update(tuple(span) for span in record["sentences"])
         mentions = []
         for unit in sorted(by_unit.values(), key=lambda item: (item["document_id"], item["page_number"])):
@@ -384,7 +406,8 @@ def build_nodes(
                       for start, end in sorted(unit["spans"]) if end <= len(text)]
             mentions.append({"document_id": unit["document_id"], "content_unit_id": unit["content_unit_id"],
                              "page_number": unit["page_number"], "count": unit["count"], "quotes": quotes[:5],
-                             "sentence_spans": sorted([start, end] for start, end in unit["spans"])})
+                             "sentence_spans": sorted([start, end] for start, end in unit["spans"]),
+                             "names": sorted(unit["names"])})
         display = sorted(canonical.forms.items(), key=lambda item: (-item[1], item[0]))[0][0]
         aliases = sorted((set(forms) | set(members)) - {display})
         concept_type = sorted(labels.items(), key=lambda item: (-item[1], item[0]))[0][0]
@@ -415,6 +438,19 @@ def write_report(log: list[dict[str, Any]], path: Path) -> None:
         writer.writerows(log)
 
 
+def previous_embedding_pairs(store: MongoKnowledgeStore, project_id: str = DEFAULT_PROJECT) -> list[tuple[str, str]]:
+    """Name pairs the stored graph joined, for reuse when the embedding model is not available.
+
+    Every pair inside a stored concept is returned; pairs the deterministic rules explain anyway join
+    nothing new, and every pair is checked again with the embedding guards before it merges.
+    """
+    pairs = []
+    for concept in store.concepts.find(project_filter(project_id), {"member_names": 1}):
+        members = concept.get("member_names") or []
+        pairs += [(members[0], other) for other in members[1:]]
+    return pairs
+
+
 def merge_concepts(
     store: MongoKnowledgeStore,
     embedder: Embedder | None,
@@ -428,7 +464,8 @@ def merge_concepts(
     candidates, raw_names = load_candidates(store, min_mentions, project_id)
     definitions = defined_abbreviations(
         unit.get("text") or "" for unit in store.content_units.find({"unit_type": "page", **scope}, {"text": 1}))
-    clusters, log = cluster_candidates(candidates, embedder, definitions)
+    previous = [] if embedder is not None else previous_embedding_pairs(store, project_id)
+    clusters, log = cluster_candidates(candidates, embedder, definitions, previous)
     unit_ids = {record["content_unit_id"] for candidate in candidates.values() for record in candidate.mentions}
     page_texts = {unit["_id"]: unit.get("text") or "" for unit in
                   store.content_units.find({"_id": {"$in": sorted(unit_ids)}}, {"text": 1})}

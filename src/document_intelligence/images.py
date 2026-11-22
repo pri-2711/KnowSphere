@@ -24,7 +24,7 @@ from src.contracts.interfaces import Captioner
 from src.knowledge_repository.projects import DEFAULT_PROJECT
 
 try:
-    import fitz  # PyMuPDF
+    import pymupdf as fitz  # PyMuPDF (the `fitz` module name is deprecated)
 except ImportError:  # pragma: no cover - reported at runtime
     fitz = None
 

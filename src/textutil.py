@@ -182,5 +182,11 @@ def concept_key(name: str) -> str:
     return "".join(singularize(word) for word in words)
 
 
+def name_key(name: str) -> str:
+    """``concept_key`` that reads "&" as "and", so "Control & Life Support" and "Control and Life Support" are one
+    name. Used by the concept-first graph (the GLiNER graph keeps ``concept_key`` so its stored IDs stay valid)."""
+    return concept_key(re.sub(r"\s*&\s*", " and ", name))
+
+
 def collapse_whitespace(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()

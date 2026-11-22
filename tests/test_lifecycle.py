@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz  # PyMuPDF (the `fitz` module name is deprecated)
 import pytest
 from conftest import FakeEmbedder, FakeGliner
 
