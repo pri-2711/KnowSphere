@@ -67,6 +67,92 @@ const Sphere = (() => {
       <span class="muted small"> found by ${p.methods.map(escapeHtml).join(" + ")}</span></div>`).join("");
   }
 
+  // ---------------------------------------------------------------- written answer
+  // A synthesis by the text model from the passages, every statement checked against the passages it cites.
+  function answerRefs(sources, a) {
+    const byPassage = Object.fromEntries((a.citations || []).map((c) => [c.passage, c]));
+    return (sources || []).map((s) => byPassage[s]).filter(Boolean).map((c) =>
+      `<button type="button" class="citation" data-unit="${escapeHtml(c.content_unit_id)}" data-quote="${escapeHtml(c.quote)}" data-label="${escapeHtml(c.citation)}" title="${escapeHtml(`${c.document_title}, p. ${c.page_number}`)}">[${c.n}]</button>`).join(" ");
+  }
+
+  // Values another passage gives in the same terms: shown beside the statement, never silently dropped.
+  function otherValues(items, a) {
+    if (!items || !items.length) return "";
+    return ` <span class="muted small">(other passages give ${items.map((o) =>
+      `${escapeHtml(o.value)} ${escapeHtml(o.unit || "")} ${answerRefs([o.passage], a)}`).join(", ")})</span>`;
+  }
+
+  function answerPoint(p, a) {
+    const basis = p.basis === "interpretation" ? ` <em class="muted small">(interpretation)</em>` : "";
+    return `${escapeHtml(p.text)}${basis} ${answerRefs(p.sources, a)}${otherValues(p.other_values, a)}`;
+  }
+
+  function answerSection(s, a) {
+    const heading = s.heading ? `<h3>${escapeHtml(s.heading)}</h3>` : "";
+    let body = "";
+    if (s.format === "bullets") body = `<ul>${s.points.map((p) => `<li>${answerPoint(p, a)}</li>`).join("")}</ul>`;
+    else body = s.points.map((p) => `<p>${answerPoint(p, a)}</p>`).join("");
+    if (s.rows && s.rows.length) {
+      const width = Math.max(s.columns.length, ...s.rows.map((r) => r.cells.length));
+      const head = s.columns.length ? `<tr>${s.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}<th></th></tr>` : "";
+      body += `<table class="mini">${head}${s.rows.map((r) => `<tr>${Array.from({ length: width }, (_, i) =>
+        `<td>${escapeHtml(r.cells[i] || "")}</td>`).join("")}<td>${r.basis === "interpretation" ? '<em class="muted small">(interpretation)</em> ' : ""}${answerRefs(r.sources, a)}${otherValues(r.other_values, a)}</td></tr>`).join("")}</table>`;
+    }
+    return heading + body;
+  }
+
+  function renderAnswer(a, r) {
+    if (!a) return "";
+    const removed = a.removed && a.removed.length ? `<details class="small"><summary>${a.removed.length} statement${a.removed.length === 1 ? "" : "s"} removed by the citation check</summary>
+      <ul>${a.removed.map((x) => `<li>${escapeHtml(x.text)} <span class="muted">(${escapeHtml(x.reason)})</span></li>`).join("")}</ul></details>` : "";
+    if (a.status === "failed") {
+      return `<div class="answer-card warn"><h2>Answer</h2><p class="not-found">No answer was written.</p>
+        <p>${escapeHtml(a.error)}</p>${removed}<p class="muted small">The evidence found for the question is below.</p></div>`;
+    }
+    const gaps = a.gaps && a.gaps.length ? `<h3>Not covered by the documents</h3><ul>${a.gaps.map((g) => `<li>${escapeHtml(g)}</li>`).join("")}</ul>` : "";
+    const conflicts = a.conflicts && a.conflicts.length ? `<h3>Where the sources disagree</h3><ul>${a.conflicts.map((c) => `<li>${answerPoint(c, a)}</li>`).join("")}</ul>` : "";
+    const lead = {
+      partial: `<p class="muted">The documents answer only part of this question.</p>`,
+      insufficient: `<p class="not-found">The documents do not contain enough to answer this question.</p>`,
+      ambiguous: `<p class="not-found">The question needs clarifying${a.clarification ? `: ${escapeHtml(a.clarification)}` : "."}</p>`,
+    }[a.status] || "";
+    const sources = a.citations && a.citations.length ? `<h3>Sources</h3><ol class="small">${a.citations.map((c) =>
+      `<li value="${c.n}">${citationButton(c.citation, c.content_unit_id, c.quote)}</li>`).join("")}</ol>` : "";
+    const seconds = a.took_ms != null ? `, ${(a.took_ms / 1000).toFixed(1)} s` : "";
+    return `<div class="answer-card"><h2>Answer</h2>${lead}${a.sections.map((s) => answerSection(s, a)).join("")}${conflicts}${gaps}${sources}${removed}
+      <p class="muted small">Written by ${escapeHtml(a.model || "the text model")} from ${a.passages_used} passages of this project${seconds}.
+      Each statement is checked against the passages it cites, and each value against the unit, qualifier and condition the source gives it; "interpretation" marks what the model combined or inferred.
+      This is a synthesis of the sources, not a verified knowledge-base claim.</p></div>`;
+  }
+
+  function knowledgeBaseSection(r) {
+    const kb = r.knowledge_base || {};
+    const claims = Object.values(r.claims || {}).some((g) => g && g.length) ? claimGroups(r.claims)
+      : kb.claims === 0 ? `<p class="muted">No claims have been extracted for this project yet (the claim extraction pass has not been run), so the knowledge base has no claim to show. Answers here come from the source passages.</p>`
+      : `<p class="muted">None of the project's ${kb.claims} claims is about this question.</p>`;
+    const rels = (r.relationships || []).length ? `<h3>Relationships in the knowledge graph (${r.relationships.length})</h3><ul class="list">${r.relationships.map((e) => {
+      const ev = (e.evidence || [])[0];
+      return `<li><p>${escapeHtml(e.source_name)} <span class="relation">${escapeHtml(e.type)}</span> ${escapeHtml(e.target_name)} ${status(e.status)}</p>
+        ${ev ? `<p class="quote small">${escapeHtml(ev.quote)}</p>${citationButton(ev.citation || evidenceLabel(ev), ev.content_unit_id, ev.quote)}` : ""}</li>`;
+    }).join("")}</ul>` : "";
+    return claims + rels;
+  }
+
+  // Found without a model: the documents whose prose names the subject, and the values the passages state.
+  function documentsCard(r) {
+    if (!r.documents || !r.documents.length) return "";
+    return `<div class="answer-card"><h2>Documents that discuss it</h2><table class="mini"><tr><th>Document</th><th>Pages</th><th>Mentions</th></tr>
+      ${r.documents.map((d) => `<tr><td>${escapeHtml(d.title)}</td><td>${d.pages.join(", ")}${d.more_pages ? ` and ${d.more_pages} more` : ""}</td><td>${d.mentions}</td></tr>`).join("")}</table>
+      <p class="muted small">Counted in the text of every page of this project (indexes, reference lists and glossaries left out).</p></div>`;
+  }
+
+  function statedValuesCard(r) {
+    if (!r.stated_values || !r.stated_values.length) return "";
+    return `<div class="answer-card"><h2>Values stated in the passages</h2><ul class="list">${r.stated_values.map((v) =>
+      `<li><p class="quote small">${escapeHtml(v.quote)}</p>${citationButton(v.citation, v.content_unit_id, v.quote)}</li>`).join("")}</ul>
+      <p class="muted small">Sentences copied from the passages the answer uses, so no stated value is hidden by the written answer.</p></div>`;
+  }
+
   function renderResearch(r) {
     if (r.abstained) {
       return `<div class="answer-card"><p class="not-found">${escapeHtml(r.message || NOT_FOUND)}</p>
@@ -82,9 +168,11 @@ const Sphere = (() => {
       <p class="muted small">Computed from the quoted numbers with fixed unit factors, not by a model.</p></div>` : "";
     const concepts = r.concepts && r.concepts.length ? `<div class="chips">${r.concepts.map((c) =>
       `<button type="button" class="chip" data-concept="${escapeHtml(c.id)}">${Types.dot(c.type)}${escapeHtml(c.name)}</button>`).join("")}</div>` : "";
-    return `<div class="answer-card"><h2>From your documents</h2>${sentences}${concepts}</div>
+    const written = r.answer !== undefined ? renderAnswer(r.answer, r)
+      : r.answer_pending ? `<div class="answer-card" id="written-answer"><h2>Answer</h2><p class="muted">Writing an answer from ${r.passages.length} passages with the local model. This can take several minutes; the evidence is below.</p></div>` : "";
+    return `${written}${documentsCard(r)}${statedValuesCard(r)}<div class="answer-card"><h2>From your documents</h2>${sentences}${concepts}</div>
       ${conflicts}
-      <div class="answer-card"><h2>What the knowledge base says</h2>${claimGroups(r.claims)}</div>
+      <div class="answer-card"><h2>What the knowledge base says</h2>${knowledgeBaseSection(r)}</div>
       ${calculations}
       <div class="answer-card"><h2>Supporting passages</h2>${renderPassages(r.passages)}
       <p class="muted small">Methods: ${r.methods.join(", ")}. ${r.took_ms} ms. Every quote is copied from the cited page and checked against it.</p></div>`;
@@ -266,5 +354,5 @@ const Sphere = (() => {
     $("#refresh-overview").addEventListener("click", loadOverview);
   }
 
-  return { setup, loadOverview, loadReview, renderResearch, renderHybrid, renderKnowledgeConcept, status, evidenceList };
+  return { setup, loadOverview, loadReview, renderResearch, renderAnswer, renderHybrid, renderKnowledgeConcept, status, evidenceList };
 })();

@@ -1,0 +1,173 @@
+{
+  "name": "ECLSS Assistant evaluation",
+  "version": 1,
+  "notes": "Reference answers written from the ECLSS project's own documents (OCHMO-TB-002 technical brief, BVAD NASA/TP-2015-218570 Rev2, V-HAB ICES-2023-74, NASA-STD-3000 Vol 2) by reading the cited pages; every fact names the page it is on. Labelled by the assistant that built the evaluation on 2026-12-02 and not yet reviewed by a domain expert. A fact counts as stated when one statement of the answer contains all strings of one of its 'match' alternatives (lower case). A value counts as correctly related when the clause that states it contains one of its 'with' strings and none of its 'never_with' strings, and, when 'qualifier' is given, a qualifier of that kind (upper: no more than, <, up to, maximum, below, less than, at most, not exceed; lower: at least, >, minimum, more than, over, above; any: either).",
+  "documents": {
+    "ochmo": "eclss-technical-brief-ochmo.pdf",
+    "bvad": "BVAD_2.15.22-final.pdf",
+    "vhab": "ICES-2023-74.pdf",
+    "std": "NASA-STD-3000B_VOL-2.pdf"
+  },
+  "questions": [
+    {"id": "def-eclss", "category": "definition", "question": "What is ECLSS?",
+     "relevant": [["ochmo", 1], ["ochmo", 4], ["ochmo", 6], ["vhab", 1]],
+     "facts": [
+       {"id": "clean-air-water", "text": "The ECLSS provides clean air and water to the crew through artificial means.", "pages": [["ochmo", 1]], "match": [["clean air"], ["breathable air"]]},
+       {"id": "manages", "text": "It manages air and water quality, waste, atmospheric parameters and emergency response systems.", "pages": [["ochmo", 1]], "match": [["waste", "emergency"], ["air and water quality"]]},
+       {"id": "homeostasis", "text": "It maintains crew homeostasis by managing atmospheric air composition and pressure.", "pages": [["ochmo", 6]], "match": [["homeostasis"], ["composition", "pressure"]]},
+       {"id": "environment", "text": "Its primary function is a healthy, productive living and working environment.", "pages": [["ochmo", 4]], "match": [["healthy", "environment"], ["living and working"]]},
+       {"id": "metabolic", "text": "It meets the environmental and metabolic needs of the crew.", "pages": [["vhab", 1]], "match": [["metabolic"]]}
+     ]},
+    {"id": "def-ars", "category": "definition", "question": "What does the Air Revitalization System do?",
+     "relevant": [["ochmo", 7], ["ochmo", 14], ["vhab", 2]],
+     "facts": [
+       {"id": "temp-humidity", "text": "Control of temperature and humidity.", "pages": [["ochmo", 7], ["vhab", 2]], "match": [["temperature", "humidity"]]},
+       {"id": "circulation", "text": "Air circulation and ventilation.", "pages": [["ochmo", 7], ["ochmo", 14]], "match": [["circulation"], ["ventilation"]]},
+       {"id": "co2-trace", "text": "Removal of CO2 and trace contaminants.", "pages": [["ochmo", 7], ["ochmo", 14]], "match": [["co2"], ["carbon dioxide"], ["trace contaminant"]]},
+       {"id": "monitoring", "text": "All associated monitoring.", "pages": [["ochmo", 7], ["ochmo", 14]], "match": [["monitoring"]]}
+     ]},
+    {"id": "comp-subsystems", "category": "subsystems", "question": "What are the main ECLSS subsystems?",
+     "relevant": [["bvad", 75], ["bvad", 17], ["bvad", 18], ["ochmo", 14], ["ochmo", 13], ["ochmo", 7]],
+     "facts": [
+       {"id": "air", "text": "Air subsystem (atmosphere pressure and quality) / Air Revitalization System.", "pages": [["bvad", 18], ["bvad", 75], ["ochmo", 14], ["ochmo", 7]], "match": [["air subsystem"], ["air revitalization"], ["air", "subsystem"]]},
+       {"id": "water", "text": "Water subsystem / Potable Water System.", "pages": [["bvad", 18], ["bvad", 75], ["ochmo", 14]], "match": [["water subsystem"], ["potable water system"], ["water recovery"], ["water", "subsystem"]]},
+       {"id": "waste", "text": "Waste subsystem / Waste Control System.", "pages": [["bvad", 18], ["bvad", 75], ["ochmo", 14]], "match": [["waste subsystem"], ["waste control"], ["waste", "subsystem"]]},
+       {"id": "pressure", "text": "Pressure Control System (MMSEV ECLSS).", "pages": [["ochmo", 14]], "match": [["pressure control"]]},
+       {"id": "fire", "text": "Fire Detection and Suppression subsystem.", "pages": [["ochmo", 13]], "match": [["fire detection"]]}
+     ]},
+    {"id": "comp-mmsev", "category": "subsystems", "question": "What are the current parts of the MMSEV ECLSS?",
+     "relevant": [["ochmo", 14]],
+     "facts": [
+       {"id": "pcs", "text": "Pressure Control System: regulates cabin total pressure and constituent partial pressures.", "pages": [["ochmo", 14]], "match": [["pressure control"]]},
+       {"id": "ars", "text": "Air Revitalization System: circulation, thermal control, trace contaminant control, CO2 scrubbing, moisture, monitoring.", "pages": [["ochmo", 14]], "match": [["air revitalization"]]},
+       {"id": "wcs", "text": "Waste Control System: collects and stores metabolic and food packaging waste.", "pages": [["ochmo", 14]], "match": [["waste control"]]},
+       {"id": "pws", "text": "Potable Water System: dispenses hot and cool potable water.", "pages": [["ochmo", 14]], "match": [["potable water system"]]}
+     ]},
+    {"id": "comp-monitors", "category": "subsystems", "question": "Which atmospheric monitoring systems does the ECLSS include?",
+     "relevant": [["ochmo", 9], ["ochmo", 13], ["ochmo", 7]],
+     "facts": [
+       {"id": "cpm", "text": "Combustion Product Monitor (CPM).", "pages": [["ochmo", 9], ["ochmo", 13]], "match": [["combustion product monitor"], ["cpm"]]},
+       {"id": "cdm", "text": "Carbon dioxide monitor (CDM).", "pages": [["ochmo", 9]], "match": [["carbon dioxide monitor"], ["cdm"]]},
+       {"id": "aqm", "text": "Air quality monitor (AQM).", "pages": [["ochmo", 9]], "match": [["air quality monitor"], ["aqm"]]},
+       {"id": "alerts", "text": "Automatic alerts or alarms when levels are outside the required ranges.", "pages": [["ochmo", 9], ["ochmo", 7]], "match": [["alert"], ["alarm"]]}
+     ]},
+    {"id": "req-water", "category": "requirements", "question": "What are the water management requirements?",
+     "relevant": [["ochmo", 11], ["ochmo", 4], ["ochmo", 12]],
+     "facts": [
+       {"id": "quality", "text": "[V2 6026] Potable Water Quality: aesthetically acceptable, chemically and microbiologically safe water.", "pages": [["ochmo", 11]], "match": [["6026"], ["microbiolog"], ["aesthetically"]]},
+       {"id": "contamination", "text": "[V2 6051] Water Contamination Control.", "pages": [["ochmo", 11]], "match": [["6051"], ["contaminat"]]},
+       {"id": "quantity", "text": "[V2 6109] Water Quantity: a minimum water quantity for the expected needs of the mission.", "pages": [["ochmo", 11], ["ochmo", 12]], "match": [["6109"], ["water quantity"]]},
+       {"id": "temperature", "text": "[V2 6110] Water Temperature.", "pages": [["ochmo", 11]], "match": [["6110"], ["water temperature"]]},
+       {"id": "dispensing", "text": "[V2 6039]/[V2 6040] Dispensing rate and increments compatible with the food system.", "pages": [["ochmo", 11]], "match": [["6039"], ["6040"], ["dispens"]]},
+       {"id": "2.5-litres", "text": "Minimum 2.5 L/day per crewmember (about 2.5 L of potable water for hydration per crewmember per day).", "pages": [["ochmo", 4], ["ochmo", 11]], "match": [["2.5"]]}
+     ],
+     "values": [{"value": "2.5", "with": ["crewmember", "per day", "/day", "hydration", "minimum"], "never_with": []}]},
+    {"id": "req-co2", "category": "requirements", "question": "What is the carbon dioxide limit for the habitable volume?",
+     "relevant": [["ochmo", 7], ["ochmo", 4]],
+     "facts": [
+       {"id": "3-mmhg", "text": "Average one-hour ppCO2 in the habitable volume no more than 3 mmHg.", "pages": [["ochmo", 7], ["ochmo", 4]], "match": [["3 mmhg"], ["3mmhg"]]},
+       {"id": "6004", "text": "Requirement [V2 6004] Nominal Vehicle/Habitat Carbon Dioxide Levels.", "pages": [["ochmo", 7], ["ochmo", 4]], "match": [["6004"]]}
+     ],
+     "values": [{"value": "3", "with": ["average", "hour"], "never_with": [], "qualifier": "upper"}]},
+    {"id": "num-diluent", "category": "numerical", "question": "What diluent gas content and oxygen partial pressure range does the cabin atmosphere need?",
+     "relevant": [["ochmo", 6], ["ochmo", 4]],
+     "facts": [
+       {"id": "30-diluent", "text": "At least 30% diluent gas.", "pages": [["ochmo", 6], ["ochmo", 4]], "match": [["30%", "diluent"], ["30 %", "diluent"]]},
+       {"id": "normoxia", "text": "Normoxia target range 145-155 mmHg.", "pages": [["ochmo", 6], ["ochmo", 4]], "match": [["145", "155"]]},
+       {"id": "atelectasis", "text": "Absorption atelectasis occurs with dry-gas oxygen fractions above 50%.", "pages": [["ochmo", 6]], "match": [["atelectasis"]]}
+     ],
+     "values": [{"value": "30", "with": ["diluent"], "never_with": ["oxygen fraction"], "qualifier": "lower"},
+                {"value": "145", "with": ["normoxia", "o2", "oxygen", "ppo2", "partial pressure"], "never_with": ["diluent"]},
+                {"value": "50", "with": ["atelectasis", "absorption", "oxygen"], "never_with": ["diluent"]}]},
+    {"id": "num-pressure", "category": "numerical", "question": "What total cabin pressure range must be maintained?",
+     "relevant": [["ochmo", 6], ["bvad", 75]],
+     "facts": [
+       {"id": "kpa-range", "text": "Total pressure between 26.2 kPa < pressure <= 103 kPa.", "pages": [["ochmo", 6]], "match": [["26.2", "103"]]},
+       {"id": "psia-range", "text": "3.8 psia < pressure <= 14.9 psia.", "pages": [["ochmo", 6]], "match": [["3.8", "14.9"]]},
+       {"id": "dcs", "text": "Pressure and its rate of change are maintained to prevent decompression sickness and barotrauma.", "pages": [["ochmo", 6]], "match": [["decompression"], ["barotrauma"]]}
+     ],
+     "values": [{"value": "103", "with": ["pressure"], "never_with": []}, {"value": "26.2", "with": ["pressure"], "never_with": []}]},
+    {"id": "num-eva-atmosphere", "category": "numerical", "question": "What cabin pressures and oxygen levels are recommended for different mission phases?",
+     "relevant": [["bvad", 75]],
+     "facts": [
+       {"id": "57-kpa", "text": "High frequency EVA phases: 57 kPa (8.2 psia) total pressure and 34% oxygen.", "pages": [["bvad", 75]], "match": [["57", "eva"], ["57", "high frequency"]]},
+       {"id": "101-kpa", "text": "Vehicles without expected EVA, and habitats in other phases: 101 kPa (14.7 psia) with 21% oxygen.", "pages": [["bvad", 75]], "match": [["101", "without"], ["101", "other phases"], ["101", "launch"], ["101", "earthlike"]]},
+       {"id": "70-kpa", "text": "Landers and vehicles supporting contingency EVA: 70.3 kPa (10.2 psia) and 26.5% oxygen.", "pages": [["bvad", 75]], "match": [["70.3", "lander"], ["70.3", "contingency"], ["70.3", "intermediate"]]}
+     ],
+     "values": [{"value": "57", "with": ["high frequency", "eva", "rover", "surface habitat"], "never_with": ["without", "other phases", "launch", "contingency", "lander"]},
+                {"value": "101", "with": ["without", "other phases", "launch", "transport", "earthlike", "iss"], "never_with": ["high frequency"]},
+                {"value": "70.3", "with": ["lander", "contingency", "intermediate", "prebreathe"], "never_with": ["other phases", "high frequency"]},
+                {"value": "34", "with": ["high frequency", "eva", "57"], "never_with": ["lander", "contingency", "without"]},
+                {"value": "26.5", "with": ["lander", "contingency", "intermediate", "70.3"], "never_with": ["high frequency", "without"]}]},
+    {"id": "num-temperature", "category": "numerical", "question": "What are the crew health and crew performance temperature and humidity limits?",
+     "relevant": [["ochmo", 4], ["ochmo", 7]],
+     "facts": [
+       {"id": "health", "text": "Crew Health Environmental Limits: 18°C/75% humidity to 27°C/25% humidity.", "pages": [["ochmo", 4]], "match": [["18", "27"]]},
+       {"id": "performance", "text": "Crew Performance Environmental Zone: 20°C - 25°C and 30-60% humidity.", "pages": [["ochmo", 4]], "match": [["20", "25", "30"]]}
+     ],
+     "values": [{"value": "18", "with": ["health"], "never_with": ["performance"]},
+                {"value": "27", "with": ["health"], "never_with": ["performance"]},
+                {"value": "20", "with": ["performance", "comfort"], "never_with": ["health limit"]},
+                {"value": "60", "with": ["performance", "comfort"], "never_with": ["health limit"]}]},
+    {"id": "num-oxygen", "category": "numerical", "question": "How much oxygen does a crewmember consume per day?",
+     "relevant": [["ochmo", 10]],
+     "facts": [
+       {"id": "resting", "text": "Resting oxygen consumption 0.771 kg/person/day.", "pages": [["ochmo", 10]], "match": [["0.771"]]},
+       {"id": "with-exercise", "text": "Daily oxygen consumption with exercise 1.083 kg/person/day.", "pages": [["ochmo", 10]], "match": [["1.083"]]},
+       {"id": "session", "text": "Exercise adds 0.376 kg/person per exercise session.", "pages": [["ochmo", 10]], "match": [["0.376"]]}
+     ],
+     "values": [{"value": "0.771", "with": ["rest"], "never_with": ["with exercise"]},
+                {"value": "1.083", "with": ["exercise"], "never_with": ["rest"]},
+                {"value": "0.376", "with": ["exercise", "session", "additional"], "never_with": ["rest"]}]},
+    {"id": "health-support", "category": "crew health", "question": "How does ECLSS support crew health?",
+     "relevant": [["ochmo", 6], ["ochmo", 4], ["ochmo", 7], ["ochmo", 9], ["ochmo", 1]],
+     "facts": [
+       {"id": "homeostasis", "text": "Maintains homeostasis by managing atmospheric composition and pressure.", "pages": [["ochmo", 6]], "match": [["homeostasis"]]},
+       {"id": "co2-toxic", "text": "Removes CO2 and monitors for and removes toxic chemicals.", "pages": [["ochmo", 9], ["ochmo", 7]], "match": [["co2"], ["carbon dioxide"], ["contaminant"], ["toxic"]]},
+       {"id": "alerts", "text": "Alerts the crew when atmospheric parameters are outside safe limits.", "pages": [["ochmo", 7], ["ochmo", 9]], "match": [["alert"], ["alarm"]]},
+       {"id": "limits", "text": "Keeps cabin humidity and temperature within limits that protect crew health.", "pages": [["ochmo", 7], ["ochmo", 4]], "match": [["humidity"], ["temperature"]]},
+       {"id": "air-water", "text": "Provides clean air and water.", "pages": [["ochmo", 1], ["ochmo", 4]], "match": [["clean air"], ["air and water"], ["potable water"]]}
+     ]},
+    {"id": "health-calcium", "category": "crew health", "question": "Why did urine calcium matter for crew health and for the Urine Processing Assembly?",
+     "relevant": [["ochmo", 12]],
+     "facts": [
+       {"id": "bone", "text": "Microgravity-induced bone turnover increases urinary calcium excretion.", "pages": [["ochmo", 12]], "match": [["bone"], ["microgravity"]]},
+       {"id": "sulfate", "text": "Calcium sulfate built up in the UPA and interfered with the hardware.", "pages": [["ochmo", 12]], "match": [["calcium sulfate"], ["build"]]},
+       {"id": "renal", "text": "Increased risk of renal stones.", "pages": [["ochmo", 12]], "match": [["renal stone"], ["kidney stone"], ["renal"]]},
+       {"id": "countermeasures", "text": "Countermeasures: more water intake, potassium citrate, bisphosphonates, exercise.", "pages": [["ochmo", 12]], "match": [["potassium citrate"], ["water intake"], ["bisphosphonate"]]},
+       {"id": "recovery-rate", "text": "The water recovery rate was reduced, then pretreat chemicals were changed.", "pages": [["ochmo", 12]], "match": [["recovery rate"], ["pretreat"]]}
+     ]},
+    {"id": "cross-water-recovery", "category": "cross-document", "question": "How much water can the ISS recover or recycle, according to the documents?",
+     "relevant": [["ochmo", 11], ["ochmo", 12]],
+     "facts": [
+       {"id": "up-to-90", "text": "The ISS system can recycle up to 90% of the fluid captured from hygiene and other activities (p. 11).", "pages": [["ochmo", 11]], "match": [["up to 90"]]},
+       {"id": "bpa-over-90", "text": "The Brine Processing Assembly allowed recovery of >90% of water (p. 12).", "pages": [["ochmo", 12]], "match": [[">90"], ["> 90"], ["more than 90"], ["over 90"], ["greater than 90"], ["brine processing"]]}
+     ],
+     "values": [{"value": "90", "with": ["recycl", "recover", "water", "fluid"], "never_with": [], "qualifier": "any"}]},
+    {"id": "cross-pressures", "category": "cross-document", "question": "What cabin pressures do the different documents give?",
+     "relevant": [["ochmo", 6], ["bvad", 75], ["vhab", 2]],
+     "facts": [
+       {"id": "ochmo-range", "text": "OCHMO brief: total pressure between 26.2 kPa and 103 kPa.", "pages": [["ochmo", 6]], "match": [["26.2"], ["103 kpa"]]},
+       {"id": "bvad-57", "text": "BVAD: 57 kPa (8.2 psia) for high frequency EVA phases.", "pages": [["bvad", 75]], "match": [["57"]]},
+       {"id": "bvad-101", "text": "BVAD: 101 kPa (14.7 psia) for vehicles without EVA / other phases.", "pages": [["bvad", 75]], "match": [["101"]]},
+       {"id": "lm-5psia", "text": "V-HAB paper: the Apollo LM had a 5 psia, 100% O2 atmosphere.", "pages": [["vhab", 2]], "match": [["5 psia"]]}
+     ],
+     "values": [{"value": "57", "with": ["high frequency", "eva", "rover", "surface habitat"], "never_with": ["without", "other phases", "launch", "contingency", "lander"]},
+                {"value": "101", "with": ["without", "other phases", "launch", "transport", "earthlike", "iss"], "never_with": ["high frequency"]}]},
+    {"id": "src-eclss", "category": "source identification", "question": "Which documents support the explanation of ECLSS?",
+     "relevant": [["ochmo", 1], ["ochmo", 6], ["vhab", 1]],
+     "documents_required": ["ochmo", "vhab"], "documents_acceptable": ["bvad", "std"],
+     "facts": [
+       {"id": "ochmo", "text": "The OCHMO technical brief (Environmental Control & Life Support System (ECLSS): Human-Centered Approach).", "pages": [["ochmo", 1], ["ochmo", 6], ["ochmo", 4]], "match": [["human-centered"], ["ochmo"], ["technical brief"]]},
+       {"id": "vhab", "text": "The V-HAB Atmosphere Modeling and Simulation for a Crewed Polar Sortie paper.", "pages": [["vhab", 1], ["vhab", 2]], "match": [["v-hab"], ["polar sortie"]]}
+     ]},
+    {"id": "src-eva-atmosphere", "category": "source identification", "question": "Which document gives the recommended atmosphere for high frequency EVA?",
+     "relevant": [["bvad", 75]],
+     "documents_required": ["bvad"], "documents_acceptable": [],
+     "facts": [
+       {"id": "bvad", "text": "The Life Support Baseline Values and Assumptions Document (BVAD), p. 61 of the document (page 75 of the PDF).", "pages": [["bvad", 75]], "match": [["bvad"], ["baseline values"]]},
+       {"id": "57", "text": "57 kPa (8.2 psia) total pressure and 34% oxygen.", "pages": [["bvad", 75]], "match": [["57"]]}
+     ],
+     "values": [{"value": "57", "with": ["high frequency", "eva", "rover", "surface habitat"], "never_with": ["without", "other phases", "launch", "contingency", "lander"]}]}
+  ]
+}

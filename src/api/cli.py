@@ -15,6 +15,8 @@ Examples (from the project root, inside the .venv):
     python -m src.api.cli semantic-index        # embed passages with the local embedding model
     python -m src.api.cli backup FOLDER | restore FOLDER        # one project as Extended JSON (never overwrites)
     python -m src.api.cli evaluate DATASET.json # retrieval Recall@10 and citation correctness
+    python -m src.api.cli assistant-eval DATASET.json [--only ID ...] [--retrieval-benchmark]
+                                                # the Assistant's written answers (REAL INFERENCE; stores nothing)
     add --project PROJECT_ID to work on a project other than the default one
 """
 
@@ -105,6 +107,17 @@ def main(argv: list[str] | None = None) -> int:
     evaluate = sub.add_parser("evaluate", help="Evaluate retrieval and citations against a dataset (no model)")
     evaluate.add_argument("dataset", type=Path)
     evaluate.add_argument("--method", choices=["lexical", "hybrid"], default="hybrid")
+    assistant = sub.add_parser("assistant-eval", help="Score the Assistant's written answers against a labelled "
+                                                      "question set (REAL INFERENCE; stores nothing)")
+    assistant.add_argument("dataset", type=Path)
+    assistant.add_argument("--out", type=Path, help="Folder for the answers and results (default output/assistant_eval/RUN)")
+    assistant.add_argument("--only", nargs="*", help="Question ids to run")
+    assistant.add_argument("--resume", action="store_true", help="Score saved answers in --out instead of asking again")
+    assistant.add_argument("--max-minutes", type=float, help="Start no new question after this many minutes")
+    assistant.add_argument("--min-free-gb", type=float, default=1.0,
+                           help="Start no new question while less memory than this is free (default 1.0)")
+    assistant.add_argument("--retrieval-benchmark", action="store_true",
+                           help="Only compare retrieval with and without semantic vectors held in memory (no text model)")
     args = parser.parse_args(argv)
 
     configure_logging()
@@ -172,6 +185,22 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "evaluate":
             from src.orchestration.evaluation import evaluate_dataset
             _print(evaluate_dataset(app, project, args.dataset, args.method))
+        elif args.command == "assistant-eval":
+            from src.orchestration import assistant_eval
+            base = PROJECT_ROOT / "output" / "assistant_eval"
+            if args.retrieval_benchmark:
+                result = assistant_eval.retrieval_benchmark(app, project, args.dataset, base / "semantic_vectors.npz")
+                base.mkdir(parents=True, exist_ok=True)
+                (base / "retrieval_benchmark.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+                _print(result["summary"] | {"passages_embedded": result["passages_embedded"],
+                                            "embed_seconds": result["embed_seconds"]})
+            else:
+                out = args.out or base / time.strftime("%Y%m%d-%H%M%S")
+                report = assistant_eval.run(app, project, args.dataset, out, set(args.only) if args.only else None,
+                                            resume=args.resume, max_minutes=args.max_minutes,
+                                            min_free_gb=args.min_free_gb)
+                _print({**report["summary"], "complete": report["complete"], "not_run": report["not_run"],
+                        "results": str(out / "results.json")})
         elif args.command in ("run", "ingest"):
             if args.command == "run":
                 if not is_default(project):

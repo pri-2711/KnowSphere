@@ -71,10 +71,18 @@ class GatedText:
     def model(self) -> str:
         return self.inner.model
 
-    def complete(self, system: str, messages: Sequence[dict[str, Any]], schema: dict[str, Any]) -> LLMResponse:
-        if self.gate is None:
+    @property
+    def supports_options(self) -> bool:
+        return bool(getattr(self.inner, "supports_options", False))
+
+    def complete(self, system: str, messages: Sequence[dict[str, Any]], schema: dict[str, Any] | None,
+                 **options: Any) -> LLMResponse:
+        """Extra keyword arguments (``options=``) reach models that declare ``supports_options``."""
+        def call() -> LLMResponse:
+            if options and self.supports_options:
+                return self.inner.complete(system, messages, schema, **options)
             return self.inner.complete(system, messages, schema)
-        return self.gate.run(self.inner, lambda: self.inner.complete(system, messages, schema))
+        return call() if self.gate is None else self.gate.run(self.inner, call)
 
 
 @dataclass

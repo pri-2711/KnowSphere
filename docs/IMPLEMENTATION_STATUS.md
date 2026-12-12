@@ -105,7 +105,7 @@ Legend: **Done** (implemented and exercised by a test), **Partial**, **Missing**
 | Concept and relationship exploration of the governed graph | Done | map source "Governed concepts"; panel with claims by modality, relationships, evidence |
 | Evidence explorer | Partial | evidence in the concept panel and the review queue, each quote re-checked; no standalone evidence screen |
 | Document library | Done | upload of PDF, DOCX, HTML, Markdown |
-| Research assistant | Done | the Research screen uses `/api/research` |
+| Assistant (formerly Research) | Done | the Assistant screen shows `/api/research` evidence first, then the answer from `/api/research/answer` |
 | Governance review | Done | queue, accept/reject, merge or keep apart, revert merges, proposals, history |
 | Semantic colours | Done | unchanged; concept-first core types (artifact, process, ...) are not among the six coloured types and show in the neutral grey, as the colour specification requires. Mapping them is a product decision |
 | Browser check | Partial | renderers tested with Node on real API responses; pages and endpoints served by a running app checked over HTTP. Not checked visually in a browser |

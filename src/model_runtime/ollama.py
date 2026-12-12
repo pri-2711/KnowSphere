@@ -50,10 +50,15 @@ class OllamaModel:
         self.transport = transport or httpx_transport
 
     # ------------------------------------------------------------ protocol methods
-    def complete(self, system: str, messages: Sequence[dict[str, Any]], schema: dict[str, Any]) -> LLMResponse:
+    supports_options = True
+
+    def complete(self, system: str, messages: Sequence[dict[str, Any]], schema: dict[str, Any] | None,
+                 options: dict[str, Any] | None = None) -> LLMResponse:
+        """``schema`` None asks for plain text; ``options`` (num_predict, repeat_penalty, ...) override the
+        configured Ollama options for this call only."""
         chat = [{"role": "system", "content": system}] + [
             {"role": message["role"], "content": _text_of(message["content"])} for message in messages]
-        return self._chat(chat, schema)
+        return self._chat(chat, schema, options)
 
     def describe(self, image_path: Path, system: str, prompt: str, schema: dict[str, Any]) -> LLMResponse:
         image = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
@@ -69,11 +74,12 @@ class OllamaModel:
             pass   # nothing loaded or server gone: nothing to free
 
     # ------------------------------------------------------------ transport
-    def _chat(self, chat: list[dict[str, Any]], schema: dict[str, Any]) -> LLMResponse:
+    def _chat(self, chat: list[dict[str, Any]], schema: dict[str, Any] | None,
+              options: dict[str, Any] | None = None) -> LLMResponse:
         body = {"model": self.model, "messages": chat, "stream": False, "format": schema,
                 "keep_alive": self.config.keep_alive,
                 "options": {"temperature": 0, "num_ctx": self.config.ollama_num_ctx,
-                            "num_predict": self.config.ollama_num_predict}}
+                            "num_predict": self.config.ollama_num_predict, **(options or {})}}
         status, data, raw = self.transport(f"{self.config.ollama_url}/api/chat", body,
                                            self.config.ollama_timeout_seconds)
         if status == 404:
@@ -85,7 +91,11 @@ class OllamaModel:
         if not isinstance(data, dict) or "message" not in data:
             raise LLMError(f"Unexpected Ollama answer: {raw[:300]}")
         usage = {"input_tokens": int(data.get("prompt_eval_count") or 0),
-                 "output_tokens": int(data.get("eval_count") or 0)}
+                 "output_tokens": int(data.get("eval_count") or 0),
+                 # Ollama's own timings (nanoseconds) in ms: model load, reading the prompt, writing the answer.
+                 **{f"{name}_ms": round(int(data[key]) / 1e6) for name, key in
+                    (("load", "load_duration"), ("prompt", "prompt_eval_duration"), ("generate", "eval_duration"))
+                    if data.get(key) is not None}}
         return LLMResponse(text=data["message"].get("content") or "",
                            stop_reason=_STOP_REASONS.get(data.get("done_reason") or "stop", data.get("done_reason")),
                            model=data.get("model") or self.model, usage=usage)

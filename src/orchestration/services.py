@@ -179,7 +179,8 @@ class KnowledgeApplication:
         """Lexical + semantic (when the project has an index) + graph retrieval over one project."""
         index = self.semantic_index(project_id)
         return HybridRetriever(self.retriever(project_id), self.knowledge_graph(project_id, source), index,
-                               self.embedder if index.ready else None)
+                               self.embedder if index.ready else None,
+                               topic=self.project(project_id).get("name"))
 
     @_locked("build_semantic_index")
     def build_semantic_index(self, project_id: str) -> dict[str, Any]:
@@ -208,6 +209,23 @@ class KnowledgeApplication:
 
     def research(self, project_id: str, question: str, source: str | None = None) -> dict[str, Any]:
         return self.hybrid(project_id, source).research(question)
+
+    def research_answer(self, project_id: str, question: str, source: str | None = None) -> dict[str, Any]:
+        """``research`` plus a written answer from the same passages (runs the text model; reads only)."""
+        return self.hybrid(project_id, source).answer(question, self.answer_model())
+
+    def answer_model(self) -> Any:
+        """The text model answers are written with: the pipeline router's text capability, or None. A model
+        the router refuses (over the memory budget, unknown provider) fails each answer with its reason."""
+        from src.contracts.interfaces import LLMFatalError
+        from src.retrieval.answering import UnavailableModel
+        router = getattr(self.pipeline, "router", None)
+        if router is None:
+            return None
+        try:
+            return router.text_model()
+        except LLMFatalError as exc:
+            return UnavailableModel(str(exc))
 
     def explore(self, project_id: str, concept_ids: list[str], hops: int = 1, source: str | None = None,
                 limit: int = 60) -> dict[str, Any]:

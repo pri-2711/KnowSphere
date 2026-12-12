@@ -481,6 +481,16 @@ def create_app(store: MongoKnowledgeStore | None = None, metadata: MetadataStore
             raise HTTPException(400, "Question is empty")
         return call(lambda: services().research(project, question, source))
 
+    @app.post("/api/research/answer")
+    def research_answer(body: AskRequest, source: str | None = None,
+                        project: str = Query(DEFAULT_PROJECT)) -> dict[str, Any]:
+        """The research result plus an answer the project's text model writes from its passages (slow on a
+        local model; the page shows the evidence from /api/research first)."""
+        question = body.question.strip()
+        if not question:
+            raise HTTPException(400, "Question is empty")
+        return call(lambda: services().research_answer(project, question, source))
+
     @app.post("/api/projects/{project_id}/semantic-index")
     def semantic_index(project_id: str) -> dict[str, Any]:
         """Embed the project's passages with the local embedding model (background job)."""

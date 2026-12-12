@@ -460,6 +460,8 @@ function renderSearch(result) {
     <p class="muted small">${result.results.length} pages in ${result.took_ms} ms.</p></div>`;
 }
 
+let askSequence = 0;
+
 function setupAsk() {
   const answer = $("#answer");
   $("#ask-form").addEventListener("submit", async (event) => {
@@ -467,10 +469,21 @@ function setupAsk() {
     const question = $("#question").value.trim();
     if (!question) return;
     answer.innerHTML = `<p class="muted">Searching your documents…</p>`;
+    const asked = ++askSequence;                       // a newer question replaces this one's late answer
+    const body = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }) };
+    let result;
     try {
-      const result = await api("/api/research", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }) });
-      answer.innerHTML = Sphere.renderResearch(result);
-    } catch (e) { answer.innerHTML = `<p class="muted">Error: ${escapeHtml(e.message)}</p>`; }
+      result = await api("/api/research", body);
+      if (asked !== askSequence) return;
+      answer.innerHTML = Sphere.renderResearch({ ...result, answer_pending: !result.abstained });
+    } catch (e) { answer.innerHTML = `<p class="muted">Error: ${escapeHtml(e.message)}</p>`; return; }
+    if (result.abstained) return;
+    // The evidence is shown first; the written answer (slow on a local model) replaces its placeholder.
+    let written;
+    try { written = (await api("/api/research/answer", body)).answer; }
+    catch (e) { written = { status: "failed", error: `The answer request failed: ${e.message}` }; }
+    const slot = $("#written-answer");
+    if (asked === askSequence && slot) slot.outerHTML = Sphere.renderAnswer(written, result);
   });
   $("#search-button").addEventListener("click", async () => {
     const q = $("#question").value.trim();

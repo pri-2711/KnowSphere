@@ -45,7 +45,8 @@ class AnthropicClient:
             "max_tokens": self.config.max_tokens,
             "system": system,
             "messages": list(messages),
-            "output_config": {"effort": self.config.effort, "format": {"type": "json_schema", "schema": schema}},
+            "output_config": {"effort": self.config.effort,          # schema None: a plain-text answer
+                              **({"format": {"type": "json_schema", "schema": schema}} if schema else {})},
         }
         client = self._sdk()
         try:
